@@ -1,0 +1,428 @@
+namespace love
+
+@derive(Copy, Eq)
+pub enum Kind { Change, Event }
+
+pub struct Write<T> {
+    pub path: str
+    pub value: T
+    pub kind: Kind
+}
+
+pub struct Notice<T> {
+    pub path: str
+    pub value: T
+    pub previous: Option<T>
+    pub revision: u64
+    pub cause: u64
+    pub kind: Kind
+}
+
+@derive(Copy, Eq)
+pub struct Link {
+    priv source: u64
+    priv index: u64
+}
+
+@derive(Copy)
+priv struct Edge { priv target: u64, priv kind: Kind, priv active: bool }
+priv struct Node<T> {
+    priv path: str
+    priv value: Option<T>
+    priv formula: Option<fn(move Vec<Option<T>>) -> T>
+    priv inputs: Vec<u64>
+    priv children: Vec<u64>
+    priv dirty: bool
+    priv required: bool
+    priv queued: bool
+    priv routes: Vec<Edge>
+    priv handler: Option<fn(move Notice<T>) -> Vec<Write<T>>>
+}
+
+pub struct Graph<T> {
+    priv same: Option<fn(T, T) -> bool>
+    priv names: Map<str, u64>
+    priv nodes: Vec<Node<T>>
+    priv trees: Vec<Link>
+    priv revision: u64
+    priv computations: u64
+    priv mailbox: std.VecDeque<Turn<T>>
+}
+
+pub fn Graph.new<T>() -> Graph<T> {
+    Graph { same: .None, names: Map.new(), nodes: [], trees: [], revision: 0, computations: 0, mailbox: std.VecDeque.new() }
+}
+
+priv fn intern<T>(mut g: Graph<T>, path: str) -> u64 {
+    if g.names.lookup(path) is .Some(id) { return id }
+    let id = g.nodes.len()
+    g.nodes.push(move Node { path: path.clone(), value: .None, routes: [], handler: .None, formula: .None, inputs: [], children: [], dirty: false, required: false, queued: false })
+    g.names.insert(path.clone(), id)
+    id
+}
+
+pub fn Graph.bind<T>(mut g: Graph<T>, path: str, f: fn(move Notice<T>) -> Vec<Write<T>>) {
+    let id = intern(mut g, path)
+    g.nodes[id].handler = .Some(f)
+}
+
+pub fn Graph.peek<T: std.Storable + Clone>(g: Graph<T>, path: str) -> Option<T> {
+    let .Some(id) = g.names.lookup(path) else { return .None }
+    if g.nodes[id].dirty { return .None }
+    g.nodes[id].value.clone()
+}
+
+priv struct Turn<T> {
+    priv writes: Vec<Write<T>>
+    priv cause: u64
+}
+
+@derive(Copy, Eq)
+pub enum Error { Cycle, Unbound, DerivedWrite, Duplicate, Full, Budget, EmptyPath }
+
+pub fn Graph.revision<T>(g: Graph<T>) -> u64 { g.revision }
+pub fn Graph.computations<T>(g: Graph<T>) -> u64 { g.computations }
+pub fn Graph.size<T>(g: Graph<T>) -> u64 { g.nodes.len() }
+pub fn Graph.pending<T>(g: Graph<T>) -> u64 { g.mailbox.len() }
+
+/// All nodes downstream of the seeds, including the seeds. Edges may form diamonds.
+/// Both callers provide unique roots. Traversal runs with exclusive access and
+/// no user calls. Clear all visit marks before returning to graph code.
+priv fn downstream<T>(mut g: Graph<T>, move ids: Vec<u64>) -> Vec<u64> {
+    for id in ids { g.nodes[id].queued = true }
+    let i: u64 = 0
+    while i < ids.len() {
+        let id = ids[i]
+        let n = g.nodes[id].children.len()
+        for k in 0..n {
+            let child = g.nodes[id].children[k]
+            if g.nodes[child].queued { continue }
+            g.nodes[child].queued = true
+            ids.push(child)
+        }
+        i += 1
+    }
+    for id in ids { g.nodes[id].queued = false }
+    ids
+}
+
+
+/// Dirty means a dependency may change. Required means the definition
+/// changed or at least one direct input changed its actual value.
+priv fn require_children<T>(mut g: Graph<T>, id: u64) {
+    for i in 0..g.nodes[id].children.len() {
+        let child = g.nodes[id].children[i]
+        g.nodes[child].required = true
+    }
+}
+
+/// Walk the demanded slice with a heap stack. A dirty diamond is computed once.
+priv fn force<T: std.Storable + Clone>(mut g: Graph<T>, id: u64) {
+    if !g.nodes[id].dirty { return }
+    let stack: Vec<u64> = [id]
+    while stack.len() > 0 {
+        let at = stack[stack.len() - 1]
+        let need: Option<u64> = .None
+        for input in g.nodes[at].inputs {
+            if g.nodes[input].dirty { need = .Some(input); break }
+        }
+        if need is .Some(parent) { stack.push(parent); continue }
+        let _ = stack.pop() ?? 0
+        if g.nodes[at].required && g.nodes[at].formula is .Some(f) {
+            let values: Vec<Option<T>> = []
+            for input in g.nodes[at].inputs { values.push(g.nodes[input].value.clone()) }
+            let evaluate = f
+            let answer = evaluate(move values)
+            if !g.nodes[at].children.is_empty() {
+                let changed = true
+                if g.nodes[at].value is .Some(old) && g.same is .Some(eq) {
+                    let same = eq
+                    changed = !same(old, answer)
+                }
+                if changed { require_children(mut g, at) }
+            }
+            g.nodes[at].value = .Some(move answer)
+            g.nodes[at].required = false
+            g.computations += 1
+        }
+        g.nodes[at].dirty = false
+    }
+}
+
+pub fn Graph.read<T: std.Storable + Clone>(mut g: Graph<T>, path: str) -> Option<T> {
+    let .Some(id) = g.names.lookup(path) else { return .None }
+    force(mut g, id)
+    g.nodes[id].value.clone()
+}
+
+priv fn connect<T: std.Storable + Clone>(mut g: Graph<T>, path: str, target: str, kind: Kind) -> Link fails { Error } {
+    let .Some(dest) = g.names.lookup(target) else { fail .Unbound }
+    if g.nodes[dest].handler is .None { fail .Unbound }
+    if path.is_empty() { fail .EmptyPath }
+    let source = intern(mut g, path)
+    if kind is .Change { force(mut g, source) }
+    let index = g.nodes[source].routes.len()
+    g.nodes[source].routes.push(move Edge { target: dest, kind, active: true })
+    Link { source, index }
+}
+
+pub fn Graph.watch<T: std.Storable + Clone>(mut g: Graph<T>, path: str, target: str) -> Link fails { Error } {
+    connect(mut g, path, target, .Change)?
+}
+
+priv fn descendant(path: str, root: str) -> bool {
+    path.len() > root.len() && path.starts_with(root) && path.byte(root.len()) == 46
+}
+
+/// Observe changes at a root and all its dot-separated descendants, including
+/// future bindings. Each notice names the actual path. No initial callback.
+pub fn Graph.watch_tree<T: std.Storable + Clone>(mut g: Graph<T>, root: str, target: str) -> Link fails { Error } {
+    let link = g.watch(root, target)?
+    for id in 0..g.nodes.len() {
+        if descendant(g.nodes[id].path, root) { force(mut g, id) }
+    }
+    g.trees.push(link)
+    link
+}
+
+pub fn Graph.on<T: std.Storable + Clone>(mut g: Graph<T>, path: str, target: str) -> Link fails { Error } {
+    connect(mut g, path, target, .Event)?
+}
+
+pub fn Graph.cancel<T>(mut g: Graph<T>, link: Link) {
+    if link.source < g.nodes.len() && link.index < g.nodes[link.source].routes.len() {
+        g.nodes[link.source].routes[link.index].active = false
+        for i in 0..g.trees.len() {
+            if g.trees[i] == link { let _ = g.trees.remove(i) ?? link; break }
+        }
+    }
+}
+
+pub fn Write.set<T>(path: str, move value: T) -> Write<T> {
+    Write { path: path.clone(), value, kind: .Change }
+}
+
+pub fn Write.event<T>(path: str, move value: T) -> Write<T> {
+    Write { path: path.clone(), value, kind: .Event }
+}
+
+pub fn Graph.submit<T>(mut g: Graph<T>, move writes: Vec<Write<T>>) fails { Error } {
+    if writes.is_empty() { return }
+    if g.pending() >= 1024 { fail .Full }
+    g.mailbox.push_back(move Turn { writes, cause: 0 })
+}
+
+pub fn Graph.put<T>(mut g: Graph<T>, path: str, move value: T) fails { Error } {
+    g.submit(move [Write.set(path, move value)])?
+}
+
+pub fn Graph.emit<T>(mut g: Graph<T>, path: str, move value: T) fails { Error } {
+    g.submit(move [Write.event(path, move value)])?
+}
+
+priv fn observed<T>(g: Graph<T>, id: u64) -> bool {
+    for edge in g.nodes[id].routes {
+        if edge.active && edge.kind is .Change { return true }
+    }
+    for link in g.trees {
+        if descendant(g.nodes[id].path, g.nodes[link.source].path) { return true }
+    }
+    false
+}
+
+priv fn deliver<T: Clone + std.Storable>(
+    g: Graph<T>, source: u64, edge: Edge, value: T, previous: Option<T>,
+    cause: u64, mut writes: Vec<Write<T>>,
+) {
+    let .Some(f) = g.nodes[edge.target].handler else { return }
+    let call = f
+    let notice = Notice {
+        path: g.nodes[source].path.clone(), value: value.clone(),
+        previous: previous.clone(), revision: g.revision, cause, kind: edge.kind
+    }
+    let out = call(move notice)
+    if writes.is_empty() { writes = move out }
+    else { for w in move out { writes.push(move w) } }
+}
+
+priv fn notify<T: Clone + std.Storable>(
+    g: Graph<T>, source: u64, kind: Kind, value: T, previous: Option<T>,
+    cause: u64, mut writes: Vec<Write<T>>,
+) {
+    for edge in g.nodes[source].routes {
+        if !edge.active || edge.kind != kind { continue }
+        deliver(g, source, edge, value, previous, cause, mut writes)
+    }
+    if kind is .Event { return }
+    for link in g.trees {
+        if !descendant(g.nodes[source].path, g.nodes[link.source].path) { continue }
+        let edge = g.nodes[link.source].routes[link.index]
+        deliver(g, source, edge, value, previous, cause, mut writes)
+    }
+}
+
+priv fn refresh<T: Clone + std.Storable + Eq>(
+    mut g: Graph<T>, affected: Vec<u64>, cause: u64, mut outputs: Vec<Write<T>>,
+) {
+    let demanded: Vec<u64> = []
+    let previous: Vec<Option<T>> = []
+    for id in affected {
+        if g.nodes[id].formula is .None { continue }
+        g.nodes[id].dirty = true
+        if observed(g, id) {
+            demanded.push(id)
+            previous.push(g.nodes[id].value.clone())
+        }
+    }
+    for i in 0..demanded.len() {
+        let id = demanded[i]
+        force(mut g, id)
+        if g.nodes[id].value == previous[i] { continue }
+        if g.nodes[id].value is .Some(v) {
+            notify(g, id, .Change, v, previous[i], cause, mut outputs)
+        }
+    }
+}
+
+priv fn schedule<T>(mut g: Graph<T>, cause: u64, move writes: Vec<Write<T>>) {
+    if !writes.is_empty() { g.mailbox.push_back(move Turn { cause, writes }) }
+}
+
+/// Replace a definition between turns. Equal outputs still replace dependency edges.
+pub fn Graph.derive<T: Clone + std.Storable + Eq>(
+    mut g: Graph<T>, path: str, sources: Vec<str>, f: fn(move Vec<Option<T>>) -> T,
+) fails { Error } {
+    if path.is_empty() { fail .EmptyPath }
+    if g.pending() >= 1024 { fail .Full }
+    let old = g.names.lookup(path)
+    let affected: Vec<u64> = []
+    if old is .Some(i) { affected = downstream(mut g, move [i]) }
+    for source in sources {
+        if source.is_empty() { fail .EmptyPath }
+        if source == path { fail .Cycle }
+        if g.names.lookup(source) is .Some(j) && affected.contains(j) { fail .Cycle }
+    }
+    let id = intern(mut g, path)
+    if affected.is_empty() { affected.push(id) }
+    let before = g.nodes[id].inputs.clone()
+    for parent in before {
+        let keep: Vec<u64> = []
+        for k in g.nodes[parent].children { if k != id { keep.push(k) } }
+        g.nodes[parent].children = move keep
+    }
+    let inputs: Vec<u64> = []
+    for source in sources {
+        let parent = intern(mut g, source)
+        if !inputs.contains(parent) { g.nodes[parent].children.push(id) }
+        inputs.push(parent)
+    }
+    g.nodes[id].inputs = move inputs
+    let same: fn(T, T) -> bool = { a, b => a == b }
+    g.same = .Some(same)
+    g.nodes[id].required = true
+    g.nodes[id].formula = .Some(f)
+    g.revision += 1
+    let cause = g.revision
+    let outputs: Vec<Write<T>> = []
+    refresh(mut g, affected, cause, mut outputs)
+    schedule(mut g, cause, move outputs)
+}
+
+priv fn validate<T>(g: Graph<T>, writes: Vec<Write<T>>) fails { Error } {
+    let seen: Set<str> = Set.new()
+    for w in writes {
+        if w.path.is_empty() { fail .EmptyPath }
+        if w.kind is .Event { continue }
+        if writes.len() > 1 {
+            if seen.contains(w.path) { fail .Duplicate }
+            seen.insert(w.path.clone())
+        }
+        if g.names.lookup(w.path) is .Some(id) && g.nodes[id].formula is .Some { fail .DerivedWrite }
+    }
+}
+
+/// Apply one batch atomically, then queue the outputs of its pure callbacks for a later turn.
+/// A refused batch is removed without changing authored values or the revision.
+pub fn Graph.step<T: Clone + std.Storable + Eq>(mut g: Graph<T>) -> bool fails { Error } {
+    let .Some(turn) = g.mailbox.pop_front() else { return false }
+    validate(g, turn.writes)?
+    let changed: Vec<u64> = []
+    let outputs: Vec<Write<T>> = []
+    g.revision += 1
+    let cause = if turn.cause == 0 { g.revision } else { turn.cause }
+    for w in turn.writes {
+        let id = intern(mut g, w.path)
+        if w.kind is .Event {
+            notify(g, id, .Event, w.value, .None, cause, mut outputs)
+        } else {
+            if g.nodes[id].value is .Some(was) && was == w.value { continue }
+            let old = g.nodes[id].value.clone()
+            g.nodes[id].value = .Some(w.value.clone())
+            if !g.nodes[id].children.is_empty() {
+                require_children(mut g, id)
+                changed.push(id)
+            }
+            notify(g, id, .Change, w.value, old, cause, mut outputs)
+        }
+    }
+    if !changed.is_empty() {
+        let affected = downstream(mut g, move changed)
+        refresh(mut g, affected, cause, mut outputs)
+    }
+    schedule(mut g, cause, move outputs)
+    true
+}
+
+pub fn Graph.drain<T: Clone + std.Storable + Eq>(mut g: Graph<T>, budget: u64) -> u64 fails { Error } {
+    let n: u64 = 0
+    while g.pending() > 0 {
+        if n == budget { fail .Budget }
+        let _ = g.step()?
+        n += 1
+    }
+    n
+}
+
+/// A passive, value-free view. Hidden nodes and links to them are omitted.
+@derive(std.Json)
+pub struct View {
+    pub path: str
+    pub inputs: Vec<str>
+    pub watches: Vec<str>
+    pub events: Vec<str>
+    pub dirty: bool
+    pub evaluated: bool
+    pub formula: bool
+    pub callable: bool
+}
+
+pub fn Graph.inspect<T>(g: Graph<T>, allow: str -> bool) -> Vec<View> {
+    let out: Vec<View> = []
+    for node in g.nodes {
+        if !allow(node.path) { continue }
+        let inputs: Vec<str> = []
+        let watches: Vec<str> = []
+        let events: Vec<str> = []
+        for id in node.inputs {
+            if allow(g.nodes[id].path) { inputs.push(g.nodes[id].path.clone()) }
+        }
+        for edge in node.routes {
+            if !edge.active || !allow(g.nodes[edge.target].path) { continue }
+            let path = g.nodes[edge.target].path.clone()
+            if edge.kind is .Change { watches.push(move path) }
+            else { events.push(move path) }
+        }
+        for link in g.trees {
+            let root = g.nodes[link.source].path
+            if !descendant(node.path, root) || !allow(root) { continue }
+            let target = g.nodes[link.source].routes[link.index].target
+            if allow(g.nodes[target].path) { watches.push(g.nodes[target].path.clone()) }
+        }
+        out.push(move View {
+            path: node.path.clone(), inputs, watches, events, dirty: node.dirty,
+            evaluated: !node.dirty && node.value is .Some,
+            formula: node.formula is .Some, callable: node.handler is .Some
+        })
+    }
+    out
+}

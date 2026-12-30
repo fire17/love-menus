@@ -1,0 +1,151 @@
+namespace menus
+
+const GIB: f64 = 1073741824.0
+const GB: f64 = 1000000000.0
+
+fn larger(a: f64, b: f64) -> f64 { if a > b { a } else { b } }
+fn positive(a: f64) -> f64 { larger(0.0, a) }
+fn pct(a: f64, b: f64) -> f64 { if b > 0.0 { a * 100.0 / b } else { 0.0 } }
+fn dec(a: f64, places: u64) -> str { std.text.fmt_f64_fixed(a, places) }
+fn whole(a: f64) -> str { dec(a, 0) }
+fn percent(a: f64) -> str { "${whole(a)}%" }
+fn temp(a: f64) -> str needs { Mac } {
+    if a <= 0.0 { return "—" }
+    degree(a)
+}
+fn degree(a: f64) -> str needs { Mac } {
+    let t = if setting("fahrenheit", 0) == 1 { a * 1.8 + 32.0 } else { a }
+    "${whole(t)}°"
+}
+fn sized(bytes: f64, base: f64, compact: bool) -> str {
+    let units = if compact { ["B","K","M","G","T","P"] } else { [" B"," KB"," MB"," GB"," TB"," PB"] }
+    let mag = positive(bytes)
+    let k: u64 = 0
+    while mag >= base && k < 5 { mag /= base; k += 1 }
+    let digits: u64 = if mag < 9.95 && k > 0 { 1 } else { 0 }
+    "${dec(mag, digits)}${units[k]}"
+}
+fn disk(a: f64) -> str { sized(a, 1000.0, false) }
+fn ram(a: f64) -> str { sized(a, 1024.0, false) }
+fn rate(a: f64) -> str { "${disk(a)}/s" }
+fn short(a: f64) -> str { sized(a, 1000.0, true) }
+fn duration(minutes: u64) -> str {
+    if minutes >= 1440 { "${minutes / 1440}d ${minutes % 1440 / 60}h ${minutes % 60}m" }
+    else if minutes >= 60 { "${minutes / 60}h ${minutes % 60}m" }
+    else { "${minutes} min" }
+}
+fn delta(now: f64, before: f64, dt: f64) -> f64 {
+    if dt < 0.2 || dt > 30.0 || now < before { 0.0 } else { (now - before) / dt }
+}
+
+@derive(Copy)
+struct Ticks { user: f64 = 0.0, sys: f64 = 0.0, idle: f64 = 0.0 }
+struct Meter {
+    prior: Vec<Ticks> = []
+    core: Vec<f64> = []
+    last: f64 = 0.0
+    wall: f64 = 0.0
+    down: f64 = 0.0
+    up: f64 = 0.0
+    read_bytes: f64 = 0.0
+    written: f64 = 0.0
+    efficiency: f64 = 0.0
+    performance: f64 = 0.0
+    v: [f64; 20] = [0.0; 20]
+    sums: [f64; 20] = [0.0; 20]
+    minutes: u64 = 0
+    count: u64 = 0
+    trace: Vec<f64> = []
+    last_record: u64 = 0
+}
+
+fn Meter.cpu(mut m: Meter, dt: f64) needs { Mac } {
+    let total = Ticks {}
+    let performance = 0.0
+    let efficiency = 0.0
+    let cores = u("cores")
+    let eff = u("eff")
+    for i in 0..cores {
+        let cur = Ticks { user: n("user$i"), sys: n("sys$i"), idle: n("idle$i") }
+        if i >= m.prior.len() { m.prior.push(cur); m.core.push(0.0) }
+        let old = m.prior[i]
+        let user = delta(cur.user, old.user, dt)
+        let sys = delta(cur.sys, old.sys, dt)
+        let idle = delta(cur.idle, old.idle, dt)
+        let busy = pct(user + sys, user + sys + idle)
+        m.core[i] = busy
+        if i < eff { efficiency += busy } else { performance += busy }
+        total.user += user
+        total.sys += sys
+        total.idle += idle
+        m.prior[i] = cur
+    }
+    m.efficiency = efficiency / larger(1.0, eff.to_f64())
+    m.performance = performance / larger(1.0, cores.to_f64() - eff.to_f64())
+    let ticks = total.user + total.sys + total.idle
+    m.v[0] = pct(total.user, ticks)
+    m.v[1] = pct(total.sys, ticks)
+    m.v[17] = m.v[0] + m.v[1]
+}
+fn Meter.archive(mut m: Meter) needs { Mac } {
+    if m.count == 0 { return }
+    let means: [f64; 20] = [0.0; 20]
+    for i in 0..20 { means[i] = m.sums[i] / m.count.to_f64() }
+    Mac.store(m.minutes, means)
+}
+fn Meter.sample(mut m: Meter, section: i64) needs { Mac } {
+    Mac.sample(section)
+    let stamp = n("up")
+    let dt = if m.last == 0.0 || n("now") - m.wall > 30.0 { 0.0 } else { stamp - m.last }
+    m.last = stamp
+    m.wall = n("now")
+    m.cpu(dt)
+    m.v[2] = n("gpu")
+    let used = positive(n("anon") - n("purge")) + n("wired") + n("compressed")
+    m.v[3] = pct(used, n("ram"))
+    m.v[4] = 100.0 - n("memfree")
+    m.v[5] = delta(n("reads"), m.read_bytes, dt)
+    m.v[6] = delta(n("writes"), m.written, dt)
+    m.v[7] = delta(n("received"), m.down, dt)
+    m.v[8] = delta(n("sent"), m.up, dt)
+    m.read_bytes = n("reads")
+    m.written = n("writes")
+    m.down = n("received")
+    m.up = n("sent")
+    m.v[9] = larger(n("avg0"), n("avg1"))
+    m.v[10] = n("avg2")
+    m.v[11] = larger(n("F0Ac"), n("F1Ac"))
+    m.v[12] = n("CurrentCapacity")
+    m.v[13] = n("PSTR")
+    m.v[14] = n("available") / GB
+    m.v[15] = n("online")
+    m.v[16] = n("ExternalConnected")
+    m.v[18] = n("Voltage") * n("amps") / 1000.0
+    m.v[19] = larger(n("max0"), n("max1"))
+    if dt < 0.2 || dt > 30.0 { return }
+    let minute = u("now") / 60
+    if minute != m.minutes {
+        m.archive()
+        m.minutes = minute
+        m.sums = [0.0; 20]
+        m.count = 0
+    }
+    for i in 0..20 { m.sums[i] += m.v[i] }
+    m.count += 1
+    Mac.record(n("now"), m.v)
+    if m.trace.len() >= 38 { let _ = m.trace.remove(0) ?? 0.0 }
+    m.trace.push(m.v[17])
+    m.last_record = u("now")
+}
+
+test "counters reset on sleep, restart and interface changes" {
+    assert delta(300.0, 100.0, 2.0) == 100.0
+    assert delta(100.0, 300.0, 2.0) == 0.0
+    assert delta(900.0, 700.0, 50.0) == 0.0
+    assert pct(10.0, 0.0) == 0.0
+}
+test "storage uses decimal units and memory uses binary units" {
+    assert disk(GB) == "1.0 GB"
+    assert ram(GIB) == "1.0 GB"
+    assert duration(1527) == "1d 1h 27m"
+}

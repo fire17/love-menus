@@ -1,0 +1,40 @@
+namespace menus
+
+// Every operating-system effect is routed through this service. UTF-8 slices
+// travel into AppKit by length. The native side copies everything it retains.
+extern service Mac {
+    fn start(mode: u64) -> u64 = "lm_start"
+    fn pool() -> u64 = "objc_autoreleasePoolPush"
+    fn pop(handle: u64) = "objc_autoreleasePoolPop"
+    fn wait(seconds: f64) -> u64 = "lm_wait"
+    fn open() -> bool = "lm_open"
+    fn uptime() -> f64 = "lm_uptime"
+    fn sample(section: i64) = "lm_sample"
+    fn extras(section: i64) = "lm_extras"
+    fn num(key: [u8]) -> f64 = "lm_num"
+    fn text(key: [u8]) -> std.ffi.CStr = "lm_text"
+    fn get(key: [u8], fallback: u64) -> u64 = "lm_get"
+    fn save(key: [u8], value: u64) = "lm_save"
+    fn action(id: u64) = "lm_action"
+    fn alert(message: [u8]) = "lm_alert"
+    fn begin(page: u64, color: u64, theme: u64, pin: bool) = "lm_begin"
+    fn item(style: u64, x: u64, y: u64, width: u64, height: u64, hue: u64, value: f64, text: [u8], tag: u64) = "lm_item"
+    fn finish(height: u64) = "lm_finish"
+    fn store(stamp: u64, values: [f64]) = "lm_store"
+    fn plot(key: u64, secondary: u64, span: u64, ceiling: f64, style: u64, x: u64, y: u64, w: u64, h: u64, unit: [u8]) = "lm_plot"
+    fn record(t: f64, metrics: [f64]) = "lm_record"
+    fn bar(section: u64, form: u64, text: [u8], value: f64, graph: [f64]) = "lm_bar"
+    fn commit(split: bool, paused: bool, color: u64) = "lm_commit"
+    fn capture(page: u64) = "lm_capture"
+    fn test_hit(x: u64, y: u64) -> u64 = "lm_test_hit"
+    fn test_frame(page: u64, tick: u64) = "lm_test_frame"
+    fn footprint(peak: bool) -> u64 = "lm_footprint"
+    fn stop() = "lm_stop"
+}
+
+fn n(key: str) -> f64 needs { Mac } { Mac.num(key) }
+fn s(key: str) -> str needs { Mac } { Mac.text(key).to_str() ?? "" }
+fn u(key: str) -> u64 needs { Mac } { n(key).to_u64() }
+fn setting(key: str, fallback: u64) -> u64 needs { Mac } { Mac.get(key, fallback) }
+fn flip(key: str, fallback: u64) needs { Mac } { Mac.save(key, if setting(key, fallback) == 0 { 1 } else { 0 }) }
+fn choose(key: str, fallback: u64, options: u64) needs { Mac } { Mac.save(key, (setting(key, fallback) + 1) % options) }

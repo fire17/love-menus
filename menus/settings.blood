@@ -1,0 +1,219 @@
+namespace menus
+fn enabled(i: u64) -> bool needs { Mac } { setting("show$i",if i==1 || i==2 || i==4 { 1 } else { 0 }) == 1 }
+fn cadence() -> u64 needs { Mac } {
+    let intervals: Vec<u64> = [1,2,3,5,10]
+    intervals[setting("cadence",1) % 5]
+}
+fn position(i: u64) -> u64 needs { Mac } { setting("slot$i", (i+1) % 10) % 10 }
+fn barStyle(i: u64) -> u64 needs { Mac } { setting("style$i",0) % 3 }
+fn Meter.bar(m: Meter, paused: bool) needs { Mac } {
+    let count: u64 = 0
+    let cpu = percent(m.v[17])
+    let mem = percent(m.v[3])
+    for j in 0..10 {
+        let i = position(j)
+        if !enabled(i) { continue }
+        count += 1
+        let style = barStyle(i)
+        if style == 2 || i == 0 { Mac.bar(i,0,glyph(i),0.0,[]); continue }
+        let compact = style == 1
+        if i == 1 { Mac.bar(i,if compact { 8 } else { 1 },cpu,m.v[17],m.trace) }
+        else if i == 2 { Mac.bar(i,if compact { 9 } else { 2 },mem,m.v[3],[]) }
+        else if i == 3 {
+            if compact { Mac.bar(i,4,short(n("available")),0.0,[]) }
+            else { Mac.bar(i,3,"R ${short(m.v[5])}\nW ${short(m.v[6])}",0.0,[]) }
+        }
+        else if i == 4 {
+            if compact { Mac.bar(i,4,"↓${short(m.v[7])}",0.0,[]) }
+            else { Mac.bar(i,3,"↑ ${short(m.v[8])}\n↓ ${short(m.v[7])}",0.0,[]) }
+        }
+        else if i == 5 { Mac.bar(i,5,if compact { "${whole(m.v[13])}W" } else { temp(m.v[9]) },0.0,[]) }
+        else if i == 6 { Mac.bar(i,if compact { 9 } else { 2 },percent(m.v[12]),m.v[12],[]) }
+        else if i == 7 { Mac.bar(i,if compact { 4 } else { 6 },if compact { s("time") } else { s("clock") },0.0,[]) }
+        else if i == 8 && s("outside") != "" {
+            if compact { Mac.bar(i,5,degree(n("outside")),0.0,[]) }
+            else { Mac.bar(i,3,"${degree(n("outside"))}  ▴\n${percent(n("rain0"))}  ↓",0.0,[]) }
+        }
+        else { Mac.bar(i,0,glyph(i),0.0,[]) }
+    }
+    if count == 0 { Mac.bar(0,0,"waveform.path.ecg",0.0,[]) }
+    Mac.commit(setting("split",0)==1,paused,setting("accent",0) + setting("colorBar",0)*10)
+}
+fn settings() -> u64 needs { Mac } {
+    panel(0,69)
+    icon(18,10,43,47,30,2,"waveform.path.ecg.rectangle.fill",0)
+    txt(68,10,220,25,17,3,0,"Love Menus")
+    txt(68,33,249,22,12,0,1,"1.1   ·   ${s("model")}   ·   Made in Love")
+    panel(77, 353)
+    head(83,"MENU BAR","Style      Order       Show")
+    for j in 0..10 {
+        let i = position(j)
+        let y = 109 + j * 32
+        icon(19,y,23,27,14,if enabled(i) { 2 } else { 1 },glyph(i),100+i)
+        txt(48,y,113,27,13,0,0,title(i))
+        hit(43,y,117,27,100 + i)
+        let styles = ["Full", "Mini", "Icon"]
+        txt(157,y,60,27,12,1,1,if i==0 || i==9 { "Icon" } else { styles[barStyle(i)].clone() })
+        if i!=0 && i!=9 { hit(157,y,60,27,360+i) }
+        if j > 0 { icon(222,y,26,27,11,1,"chevron.up",380+j) }
+        if j < 9 { icon(252,y,26,27,11,1,"chevron.down",390+j) }
+        Mac.item(13,288,y,53,27,2,if enabled(i) { 1.0 } else { 0.0 },"",340+i)
+    }
+    panel(438, 219)
+    toggle(445,"Combine menu bar items",setting("split",0)==0,320)
+    toggle(474,"Color in menu bar",setting("colorBar",0)==1,321)
+    let themes = ["System","Dark","Light"]
+    link(503,"Appearance",themes[setting("theme",1)%3],322)
+    let hues = ["Blue","Mint","Pink","Violet","Orange","Sky"]
+    link(532,"Accent",hues[setting("accent",0)%6],323)
+    dot(240,541,2)
+    link(561,"Update interval","${cadence()} s",324)
+    link(590,"Temperature",if setting("fahrenheit",0)==1 { "Fahrenheit" } else { "Celsius" },325)
+    toggle(619,"Show core percentages",setting("coreText",0)==1,333)
+    panel(665,136)
+    head(670,"PROCESS LISTS","Click to change")
+    link(698,"CPU","${setting("cpuRows",12)} rows",326)
+    link(728,"Memory","${setting("memRows",15)} rows",327)
+    link(758,"Disk and network","${setting("otherRows",6)} rows",328)
+    panel(809, 160)
+    link(815,"Notification rules","",110)
+    link(844,"Weather location",s("city"),510)
+    link(873,"Login items","System Settings",520)
+    link(902,"Activity Monitor","",206)
+    link(931,"Quit Love Menus","⌘Q",202)
+    969
+}
+fn changeRows(name: str, default: u64) needs { Mac } {
+    let current = setting(name,default)
+    Mac.save(name, if current>=18 { 3 } else { current+3 })
+}
+fn change(tag: u64) needs { Mac } {
+    if tag>=300 && tag<=310 { Mac.save("range",tag-300) }
+    else if tag==320 { flip("split",0) }
+    else if tag==321 { flip("colorBar",0) }
+    else if tag==322 { choose("theme",1,3) }
+    else if tag==323 { choose("accent",0,6) }
+    else if tag==324 { choose("cadence",1,5) }
+    else if tag==325 { flip("fahrenheit",0) }
+    else if tag==326 { changeRows("cpuRows",12) }
+    else if tag==327 { changeRows("memRows",15) }
+    else if tag==328 { changeRows("otherRows",6) }
+    else if tag==333 { flip("coreText",0) }
+    else if tag==334 { flip("gpuDetail",0) }
+    else if tag==335 { flip("probes",0) }
+    else if tag==336 { flip("twelve",0) }
+    else if tag==337 { choose("hour",0,4) }
+    else if tag>=340 && tag<350 {
+        let i = tag - 340
+        Mac.save("show$i",if enabled(i) { 0 } else { 1 })
+    }
+    else if tag>=360 && tag<370 { choose("style${tag - 360}",0,3) }
+    else if tag>=381 && tag<=398 {
+        let a = if tag < 390 { tag-380 } else { tag-390 }
+        let b = if tag < 390 { a-1 } else { a+1 }
+        let p = position(a)
+        let q = position(b)
+        Mac.save("slot$a",q)
+        Mac.save("slot$b",p)
+    }
+    else if tag>=400 && tag<415 {
+        flip("rule${tag - 400}",0)
+        if setting("rule${tag - 400}",0) == 1 { Mac.action(210) }
+    }
+    else if tag>=420 && tag<435 { choose("limit${tag - 420}",1,4) }
+    else if tag==440 { choose("delay",1,4) }
+    else { Mac.action(tag) }
+}
+
+// A threshold must hold through the selected dwell. Each episode fires once.
+@derive(Copy)
+struct Latch { since: f64 = 0.0, sent: bool = false }
+fn Latch.step(mut r: Latch, active: bool, now: f64, wait: f64) -> bool {
+    if !active { r.since = 0.0; r.sent = false; return false }
+    if r.since == 0.0 { r.since = now }
+    if r.sent || now - r.since < wait { return false }
+    r.sent = true
+    true
+}
+struct Policy {
+    timers: Vec<Latch> = []
+    last: f64 = 0.0
+    adapter: f64 = -1.0
+    address: str = ""
+}
+fn labelFor(i: u64) -> str {
+    let labels = ["CPU above","GPU above","Memory above","Free disk below","CPU peak above","Battery below","Download above","Upload above","Power above","Network offline","Power source changed","Public IP changed","Rain chance above","Wind above","Memory pressure high"]
+    labels[i%15].clone()
+}
+fn limit(i: u64) -> u64 needs { Mac } {
+    let values: Vec<u64> = [60,80,90,95, 60,80,90,95, 75,85,90,95, 5,10,20,50, 80,90,95,100, 10,15,20,30, 1,10,50,100, 1,10,50,100, 40,80,100,120, 0,0,0,0, 0,0,0,0, 0,0,0,0, 30,50,70,90, 20,40,60,80, 0,0,0,0]
+    values[i * 4 + setting("limit$i",1) % 4]
+}
+fn threshold(i: u64) -> str needs { Mac } {
+    let suffix = ["%","%","%"," GB","°C","%"," MB/s"," MB/s"," W","","","","%"," km/h",""]
+    if suffix[i] == "" { return "" }
+    "${limit(i)}${suffix[i]}"
+}
+fn dwell() -> u64 needs { Mac } {
+    let times: Vec<u64> = [0,10,30,60]
+    times[setting("delay",1)%4]
+}
+fn Policy.evaluate(mut rules: Policy, m: Meter) needs { Mac } {
+    let now = n("up")
+    let valid = now - rules.last <= 25.0 && rules.last != 0.0
+    rules.last = now
+    for i in 0..15 {
+        if rules.timers.len() <= i { rules.timers.push(Latch {}) }
+        if !valid || setting("rule$i",0)==0 { rules.timers[i] = Latch {}; continue }
+        let t = limit(i).to_f64()
+        let active = match i {
+            0 => m.v[17] > t
+            1 => m.v[2] > t
+            2 => m.v[3] > t
+            3 => m.v[14] < t
+            4 => m.v[19] > t
+            5 => m.v[12] < t && m.v[16] == 0.0
+            6 => m.v[7] > t * 1000000.0
+            7 => m.v[8] > t * 1000000.0
+            8 => m.v[13] > t
+            9 => m.v[15] == 0.0
+            10 => rules.adapter >= 0.0 && m.v[16] != rules.adapter
+            11 => rules.address != "" && s("ip") != "" && rules.address != s("ip")
+            12 => n("rain0") > t
+            13 => n("wind") > t
+            _ => u("pressure") > 1
+        }
+        let delay = if i==10 || i==11 { 0.0 } else { dwell().to_f64() }
+        if rules.timers[i].step(active,now,delay) { Mac.alert("${labelFor(i)} ${threshold(i)}") }
+    }
+    rules.adapter = m.v[16]
+    if s("ip") != "" { rules.address = s("ip") }
+}
+fn rulesPage() -> u64 needs { Mac } {
+    panel(0,87)
+    head(6,"NOTIFICATIONS",s("notifications"))
+    link(28,"Notify after","${dwell()} seconds",440)
+    txt(20,57,313,21,12,0,1,"Click a threshold to change it. Alerts fire once.")
+    panel(95,496)
+    for i in 0..15 {
+        let y = 102 + 32*i
+        txt(21,y,184,29,13,0,0,labelFor(i))
+        txt(193,y,92,29,13,5,2,threshold(i))
+        if threshold(i)!="" { hit(193,y,93,29,420+i) }
+        Mac.item(13,285,y,55,29,2,if setting("rule$i",0)==1 { 1.0 } else { 0.0 },"",400+i)
+    }
+    panel(599,78)
+    txt(20,604,316,21,12,0,1,"IP monitoring uses ipify. Weather uses Open-Meteo.")
+    txt(20,626,316,21,12,0,1,"Choose a weather location in Settings.")
+    txt(20,648,316,21,12,0,0,if s("lastAlert")=="" { "No alerts this session" } else { s("lastAlert") })
+    677
+}
+test "a sustained condition alerts once and rearms on recovery" {
+    let r = Latch {}
+    assert !r.step(true,10.0,10.0)
+    assert !r.step(true,19.0,10.0)
+    assert r.step(true,20.0,10.0)
+    assert !r.step(true,41.0,10.0)
+    assert !r.step(false,42.0,10.0)
+    assert r.step(true,43.0,0.0)
+}

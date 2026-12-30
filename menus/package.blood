@@ -1,0 +1,11 @@
+Package {
+    name: "menus"
+    version: "1.0.0"
+    entry: "menus.main"
+    caps: [.Clock, .Env, .Fs, .Stdio]
+    ffi: Ffi {
+        symbols: ["*"]
+        macos: Link { frameworks: ["AppKit", "IOKit", "SystemConfiguration", "CoreWLAN", "EventKit", "UserNotifications", "QuartzCore", "Network"] }
+    }
+    deps: [Dep { name: "love" }]
+}

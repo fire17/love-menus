@@ -1,0 +1,36 @@
+namespace menus
+
+// Exercise the release rendering path at a faster than normal cadence.
+// The lifetime maximum includes allocations between measurement points.
+fn memory_test() -> u8 needs { Mac, std.sys.Stdio } {
+    let m = Meter {}
+    let steps: Vec<u64> = [1,2,1,2,0,3,4,5,6,7,8,9,10,11]
+    for i in 0..3 {
+        let pool = Mac.pool()
+        m.sample(-1)
+        Mac.extras(-1)
+        m.bar(false)
+        let _ = Mac.wait(0.42)
+        Mac.pop(pool)
+    }
+    std.sys.Stdio.eprintln("mode=bar bytes=${Mac.footprint(false)}")
+    for turn in 0..4 {
+        for page in steps {
+            for j in 0..4 {
+                let pool = Mac.pool()
+                if j == 0 { m.sample(page.to_i64());Mac.extras(page.to_i64());m.bar(false) }
+                m.render(page,false,false)
+                Mac.test_frame(page,j)
+                let _ = Mac.wait(0.067)
+                Mac.pop(pool)
+            }
+            std.sys.Stdio.eprintln("cycle=$turn page=$page bytes=${Mac.footprint(false)} peak=${Mac.footprint(true)}")
+        }
+        Mac.action(203)
+        let _ = Mac.wait(0.6)
+        std.sys.Stdio.eprintln("cycle=$turn mode=closed bytes=${Mac.footprint(false)} peak=${Mac.footprint(true)}")
+    }
+    let peak = Mac.footprint(true)
+    if peak == 0 || peak > 100663296 { return 5 }
+    0
+}

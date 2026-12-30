@@ -1,0 +1,6 @@
+/// Typed live dataflow, replaceable handlers and executable release policies.
+Package {
+    name: "love"
+    src: "."
+    caps: []
+}

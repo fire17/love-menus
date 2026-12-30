@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleName</key><string>Love Menus</string>
+<key>CFBundleDisplayName</key><string>Love Menus</string>
+<key>CFBundleExecutable</key><string>LoveMenus</string>
+<key>CFBundleIdentifier</key><string>com.fire17.LoveMenus</string>
+<key>CFBundleIconFile</key><string>Menus</string>
+<key>CFBundleVersion</key><string>3</string>
+<key>CFBundleShortVersionString</key><string>1.1</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>LSMinimumSystemVersion</key><string>14.0</string>
+<key>LSUIElement</key><true/>
+<key>NSHighResolutionCapable</key><true/>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Show events for the selected day in your menu bar calendar.</string>
+</dict></plist>

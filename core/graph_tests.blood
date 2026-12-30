@@ -1,0 +1,219 @@
+namespace love
+
+priv fn copy_first(move xs: Vec<Option<i64>>) -> i64 {
+    if xs[0] is .Some(x) { x } else { 0 }
+}
+
+priv fn twice(move xs: Vec<Option<i64>>) -> i64 {
+    copy_first(move xs) * 2
+}
+
+priv fn sum(move xs: Vec<Option<i64>>) -> i64 {
+    let n: i64 = 0
+    for x in xs { if x is .Some(v) { n += v } }
+    n
+}
+
+priv fn show(move n: Notice<i64>) -> Vec<Write<i64>> { [Write.set("shown", n.value)] }
+priv fn plus_one(move n: Notice<i64>) -> Vec<Write<i64>> { [Write.set("shown", n.value + 1)] }
+priv fn again(move n: Notice<i64>) -> Vec<Write<i64>> { [Write.event("pulse", n.value)] }
+
+test "virtual read, value plus descendants and lazy demand" {
+    let xo = Graph.new<i64>()
+    assert xo.read("cart.qty") is .None
+    assert xo.size() == 0
+    xo.put("cart.qty", 2)?
+    xo.put("cart", 1)?
+    let _ = xo.drain(8)?
+    xo.derive("bill", ["cart.qty"], twice)?
+    assert xo.computations() == 0
+    assert xo.peek("bill") is .None
+    assert xo.read("bill") is .Some(4)
+    assert xo.read("bill") is .Some(4)
+    assert xo.computations() == 1
+    xo.put("cart.qty", 4)?
+    let _ = xo.step()?
+    assert xo.peek("bill") is .None
+    assert xo.computations() == 1
+    assert xo.read("bill") is .Some(8)
+}
+
+test "equal output swaps the actual dependency and preserves demand" {
+    let xo = Graph.new<i64>()
+    xo.bind("handler", show)
+    xo.derive("total", ["a"], copy_first)?
+    let link = xo.watch("total", "handler")?
+    xo.derive("total", ["b"], copy_first)?
+    assert xo.pending() == 0
+    xo.put("a", 7)?
+    let _ = xo.drain(8)?
+    assert xo.read("shown") is .None
+    xo.put("b", 7)?
+    assert xo.step()?
+    assert xo.peek("shown") is .None
+    assert xo.step()?
+    assert xo.peek("shown") is .Some(7)
+    xo.bind("handler", plus_one)
+    xo.put("b", 9)?
+    let _ = xo.drain(8)?
+    assert xo.peek("shown") is .Some(10)
+    xo.cancel(link)
+    xo.cancel(link)
+    xo.put("b", 11)?
+    let _ = xo.drain(8)?
+    assert xo.peek("shown") is .Some(10)
+}
+
+test "a diamond observes only one committed snapshot" {
+    let xo = Graph.new<i64>()
+    xo.bind("view", show)
+    xo.derive("a", ["x"], twice)?
+    xo.derive("b", ["x", "y"], sum)?
+    xo.derive("both", ["a", "b"], sum)?
+    let _ = xo.watch("both", "view")?
+    xo.submit(move [Write.set("x", 5), Write.set("y", 2)])?
+    assert xo.drain(8)? == 2
+    assert xo.peek("shown") is .Some(17)
+    assert xo.computations() == 6
+    let _ = xo.derive("x", ["both"], sum) catch { Error.Cycle => { assert xo.peek("both") is .Some(17); return }, _ => ? }
+    assert false
+}
+
+test "equal changes coalesce but equal events both reach the handler" {
+    let xo = Graph.new<i64>()
+    xo.bind("show", show)
+    let _ = xo.watch("click", "show")?
+    let _ = xo.on("click", "show")?
+    xo.put("click", 1)?
+    xo.put("click", 1)?
+    assert xo.drain(8)? == 3
+    xo.emit("click", 1)?
+    xo.emit("click", 1)?
+    assert xo.drain(8)? == 4
+}
+
+test "event feedback yields at the budget, then recovers" {
+    let xo = Graph.new<i64>()
+    xo.bind("loop", again)
+    let link = xo.on("pulse", "loop")?
+    xo.emit("pulse", 9)?
+    let count = xo.drain(10) catch { Error.Budget => 0, _ => ? }
+    assert count == 0
+    assert xo.revision() == 10
+    xo.cancel(link)
+    assert xo.drain(1)? == 1
+}
+
+test "invalid batch has no partial writes" {
+    let xo = Graph.new<i64>()
+    xo.submit(move [Write.set("x", 1), Write.set("x", 2)])?
+    let done = xo.step() catch { Error.Duplicate => false, _ => ? }
+    assert !done
+    assert xo.size() == 0
+    assert xo.revision() == 0
+}
+
+test "inspection is passive, excludes hidden neighbors and never reads values" {
+    let xo = Graph.new<i64>()
+    xo.derive("summary", ["private"], twice)?
+    let nodes = xo.inspect { path => path != "private" }
+    assert nodes.len() == 1
+    assert nodes[0].inputs.is_empty()
+    assert nodes[0].dirty
+    assert !nodes[0].evaluated
+    assert xo.computations() == 0
+    assert xo.pending() == 0
+    assert !std.json.encode(nodes).contains("private")
+}
+
+priv fn audit(move n: Notice<i64>) -> Vec<Write<i64>> {
+    [Write.set("previous", n.previous ?? 0), Write.set("current", n.value)]
+}
+
+test "repeated overlapping cones survive a refused edit and multiple callbacks" {
+    let g = Graph.new<i64>()
+    g.bind("view", show)
+    g.bind("log", audit)
+    g.derive("left", ["x", "x"], sum)?
+    g.derive("right", ["x", "y"], sum)?
+    g.derive("total", ["left", "right"], sum)?
+    let _ = g.watch("total", "view")?
+    let _ = g.watch("total", "log")?
+    for i in 1..129 {
+        let v = i.to_i64()
+        g.submit(move [Write.set("y", v), Write.set("x", v)])?
+        assert g.drain(4)? == 2
+        assert g.read("previous") == .Some((v - 1) * 4)
+        assert g.read("current") == .Some(v * 4)
+        assert g.read("shown") == .Some(v * 4)
+        try {
+            g.derive("x", ["total"], sum)?
+            assert false
+        } catch { Error.Cycle => { assert g.pending() == 0 }, _ => ? }
+    }
+    assert g.computations() == 3 + 128 * 3
+}
+
+test "single writes to derived values and full mailboxes refuse cleanly" {
+    let g = Graph.new<i64>()
+    g.derive("total", ["x"], twice)?
+    g.put("total", 4)?
+    try {
+        let _ = g.step()?
+        assert false
+    } catch { Error.DerivedWrite => { assert g.revision() == 1 }, _ => ? }
+    for _ in 0..1024 { g.put("x", 5)? }
+    try {
+        g.put("x", 6)?
+        assert false
+    } catch { Error.Full => { assert g.pending() == 1024 }, _ => ? }
+    assert g.drain(1024)? == 1024
+    assert g.read("total") is .Some(10)
+}
+
+priv fn positive(move xs: Vec<Option<i64>>) -> i64 {
+    if copy_first(move xs) > 0 { 1 } else { 0 }
+}
+
+test "an equal intermediate stops work but a direct sibling change still propagates" {
+    let g = Graph.new<i64>()
+    g.derive("exists", ["x"], positive)?
+    g.derive("status", ["exists"], twice)?
+    g.derive("result", ["status", "other"], sum)?
+    g.put("x", 1)?
+    let _ = g.step()?
+    assert g.read("result") is .Some(2)
+    assert g.computations() == 3
+    g.put("x", 2)?
+    let _ = g.step()?
+    assert g.read("result") is .Some(2)
+    assert g.computations() == 4
+    g.submit(move [Write.set("x", 3), Write.set("other", 5)])?
+    let _ = g.step()?
+    assert g.read("result") is .Some(7)
+    assert g.computations() == 6
+    g.put("x", 0)?
+    let _ = g.step()?
+    assert g.read("exists") is .Some(0)
+    g.put("x", -1)?
+    let _ = g.step()?
+    assert g.read("result") is .Some(5)
+    assert g.computations() == 10
+}
+
+test "an equal rebind changes the wire but retains a child's cached value" {
+    let g = Graph.new<i64>()
+    g.derive("source", ["old"], copy_first)?
+    g.derive("view", ["source"], twice)?
+    assert g.read("view") is .Some(0)
+    g.derive("source", ["new"], copy_first)?
+    assert g.read("view") is .Some(0)
+    assert g.computations() == 3
+    g.put("old", 7)?
+    let _ = g.step()?
+    assert g.read("view") is .Some(0)
+    g.put("new", 7)?
+    let _ = g.step()?
+    assert g.read("view") is .Some(14)
+    assert g.computations() == 5
+}

@@ -1,0 +1,173 @@
+namespace menus
+
+fn calendar() -> u64 needs { Mac } {
+    panel(0,291)
+    txt(21,7,206,29,14,3,0,s("month"))
+    icon(232,7,31,29,13,1,"chevron.left",530)
+    icon(266,7,31,29,15,2,"calendar.circle",532)
+    icon(301,7,31,29,13,1,"chevron.right",531)
+    let names = ["MON","TUE","WED","THU","FRI","SAT","SUN"]
+    for j in 0..7 { txt(17 + j * 46,42,44,21,10,4,1,names[j]) }
+    let offset = u("first")
+    let active = u("day")
+    let today = u("today")
+    for day in 1..(u("days")+1) {
+        let i = day + offset - 1
+        let x = 17 + (i % 7) * 46
+        let y = 65 + (i / 7) * 36
+        if day == active { Mac.item(6,x,y,44,34,if today==day { 2 } else { 7 },6.0,"",0) }
+        else { Mac.item(14,x,y,44,34,if i%7>=5 { 7 } else { 10 },0.0,"",0) }
+        txt(x,y,44,31,13,4,if today==day { if active==day { 12 } else { 2 } } else { 0 },"$day")
+        if u("canRead")==1 && u("event$i")>0 { Mac.item(6,x+20,y+26,4,4,if today==day { 12 } else { 4 },2.0,"",0) }
+        hit(x,y,44,34,600+i)
+    }
+    let count = u("eventCount")
+    let height = if count>0 { 39+24*count } else { 67 }
+    panel(299,height)
+    head(306,s("selected"),"")
+    icon(301,303,34,25,14,1,"arrow.up.right.square",211)
+    if u("canRead")==0 { link(329,s("eventAccess"),"",533) }
+    else if count==0 { txt(20,330,315,25,13,0,1,"No events on this day") }
+    else {
+        for i in 0..count {
+            let y = 330 + i*24
+            dot(21,y+7,2)
+            txt(39,y,71,24,12,0,1,s("eventTime$i"))
+            txt(107,y,225,24,13,0,0,s("eventTitle$i"))
+        }
+    }
+    let y = 307+height
+    let clocks = u("clockCount")
+    panel(y,70 + clocks*34)
+    head(y+7,"WORLD CLOCKS","")
+    txt(195,y+4,99,25,12,5,1,s("time"))
+    icon(301,y+1,33,31,15,2,"plus.circle",534)
+    for i in 0..clocks {
+        let row = y+32+i*34
+        txt(21,row,146,31,14,0,0,s("name$i"))
+        txt(166,row,48,31,11,1,1,s("zone$i"))
+        txt(214,row,120,31,14,5,0,s("world$i"))
+        hit(13,row,328,31,700+i)
+    }
+    toggle(y+33+34*clocks,"12-hour menu bar clock",setting("twelve",0)==1,336)
+    y+70+34*clocks
+}
+fn weatherIcon(code: u64, day: bool) -> str {
+    if code == 0 { if day { "sun.max.fill" } else { "moon.stars.fill" } }
+    else if code <= 2 { if day { "cloud.sun.fill" } else { "cloud.moon.fill" } }
+    else if code == 3 { "cloud.fill" }
+    else if code <= 48 { "cloud.fog.fill" }
+    else if code <= 57 { "cloud.drizzle.fill" }
+    else if code <= 67 { "cloud.rain.fill" }
+    else if code <= 77 || code==85 || code==86 { "cloud.snow.fill" }
+    else if code < 95 { "cloud.heavyrain.fill" }
+    else { "cloud.bolt.rain.fill" }
+}
+fn phase(stamp: f64) -> f64 {
+    let cycles = (stamp - 947182440.0) / 2551442.88
+    cycles - cycles.floor()
+}
+fn moon(p: f64) -> str {
+    let names = ["New moon","Waxing crescent","First quarter","Waxing gibbous","Full moon","Waning gibbous","Last quarter","Waning crescent"]
+    names[((p*8.0+0.5).to_u64())%8].clone()
+}
+fn sky() -> u64 needs { Mac } {
+    let p = phase(n("now"))
+    let lit = (1.0 - (p * 6.283185307179586).cos()) * 50.0
+    panel(0,119)
+    let glyphs = ["moonphase.new.moon","moonphase.waxing.crescent","moonphase.first.quarter","moonphase.waxing.gibbous","moonphase.full.moon","moonphase.waning.gibbous","moonphase.last.quarter","moonphase.waning.crescent"]
+    icon(22,12,88,93,70,0,glyphs[(p*8.0+0.5).to_u64()%8],0)
+    txt(121,16,211,30,19,3,0,moon(p))
+    txt(121,49,211,22,13,0,1,"${percent(lit)} illuminated")
+    txt(121,73,211,22,13,0,1,"Lunar age   ${dec(p*29.53059,1)} days")
+    if s("outside")=="" { location(127); return 243 }
+    panel(127,86)
+    head(133,"SUN",s("city"))
+    pair(157,"Sunrise",s("sunup"))
+    pair(178,"Sunset",s("sundown"))
+    let night: u64 = 0
+    for k in 0..24 { if u("hd$k")==0 { night+=1 } }
+    panel(221,126 + std.num.max(1,night)*24)
+    head(227,"OBSERVING", "Next 24 hours")
+    txt(21,254,52,20,11,3,1,"HOUR")
+    txt(83,254,56,20,11,3,1,"CLOUD")
+    txt(139,254,77,20,11,5,1,"VISIBILITY")
+    txt(220,254,83,20,11,5,1,"WIND")
+    txt(307,254,27,20,11,5,1,"SKY")
+    let y: u64 = 281
+    for i in 0..24 {
+        if u("hd$i")==1 { continue }
+        let cloud = u("cloud$i")
+        let visibility = n("vis$i") / 1000.0
+        let wind = n("wind$i")
+        let quality: u64 = if cloud<=20 && visibility>=15.0 && wind<=20.0 { 5 } else if cloud<=55 && visibility>=8.0 { 6 } else { 4 }
+        txt(21,y,52,24,13,0,0,s("hh$i"))
+        txt(83,y,51,24,13,0,0,"$cloud%")
+        txt(139,y,77,24,13,2,0,"${whole(visibility)} km")
+        txt(220,y,83,24,12,2,0,"${whole(wind)} km/h")
+        dot(319,y+7,quality)
+        y += 24
+    }
+    if y==281 { txt(20,y,310,23,13,0,1,"No nighttime hours in the forecast"); y+=26 }
+    txt(20,y+9,314,21,12,0,1,"Green marks clear, calm hours with good visibility.")
+    txt(20,y+31,314,21,12,0,1,"Sky ratings are estimates. Moonlight is separate.")
+    let end = y+75
+    source(end)
+    end+39
+}
+fn location(y: u64) needs { Mac } {
+    panel(y,116)
+    txt(21,y+9,312,23,15,3,0,if s("city")=="" { "Choose a forecast location" } else { s("city") })
+    txt(21,y+34,310,22,12,0,1,"Open-Meteo provides hourly and weekly forecasts.")
+    txt(21,y+55,310,22,12,0,1,if s("forecastStatus")=="" { "Search for a city to begin." } else { s("forecastStatus") })
+    link(y+81,"Choose city","",510)
+    if s("city")!="" { hit(16,y+32,320,46,512) }
+}
+fn source(y: u64) needs { Mac } {
+    panel(y,39)
+    link(y+5,"Weather by Open-Meteo",s("updated"),513)
+}
+fn weather(astro: bool) -> u64 needs { Mac } {
+    if astro { return sky() }
+    if s("outside")=="" { location(0);return 116 }
+    panel(0,195)
+    txt(20,0,221,86,65,0,0,degree(n("outside")))
+    icon(235,4,99,84,65,if u("daytime")==1 { 6 } else { 1 },weatherIcon(u("condition"),u("daytime")==1),512)
+    txt(20,86,187,23,15,3,0,s("city"))
+    txt(199,86,135,23,13,5,0,"Feels like ${degree(n("feels"))}")
+    hit(16,84,318,24,510)
+    let directions = ["↑","↗","→","↘","↓","↙","←","↖"]
+    let dir = directions[((u("windDirection")+22)/45)%8]
+    pair(111,"Wind ${whole(n("wind"))} km/h $dir","UV index ${dec(n("uv"),1)}")
+    pair(135,"Dew point ${degree(n("dew"))}","Humidity ${percent(n("humidity"))}")
+    pair(159,"Pressure ${whole(n("pressureHpa"))} hPa","Visibility ${whole(n("visibility")/1000.0)} km")
+    panel(203,131)
+    for i in 0..6 {
+        let x = 14+i*54
+        let k = i+6*(setting("hour",0)%4)
+        txt(x,210,54,22,12,1,0,s("hh$k"))
+        txt(x,234,54,22,12,4,2,percent(n("rain$k")))
+        icon(x,259,54,29,19,if u("hd$k")==1 { 6 } else { 1 },weatherIcon(u("hc$k"),u("hd$k")==1),0)
+        txt(x,293,54,24,15,4,0,degree(n("ht$k")))
+    }
+    for i in 0..4 { Mac.item(6,159+i*10,322,5,5,if i==setting("hour",0)%4 { 2 } else { 7 },2.5,"",0) }
+    hit(12,205,330,127,337)
+    panel(342,252)
+    for i in 0..7 {
+        let y=349+34*i
+        icon(17,y,33,31,16,if u("dc$i")<=2 { 6 } else { 1 },weatherIcon(u("dc$i"),true),0)
+        txt(57,y,108,31,13,0,0,if i==0 { "Today" } else { s("dow$i") })
+        txt(154,y,54,31,13,2,2,percent(n("drain$i")))
+        txt(215,y,56,31,13,2,1,degree(n("low$i")))
+        txt(274,y,58,31,14,5,0,degree(n("high$i")))
+    }
+    panel(602,70)
+    link(607,"Sunrise and sunset","${s("sunup")}  ·  ${s("sundown")}",109)
+    link(636,"Refresh",if s("forecastStatus")=="" { s("updated") } else { s("forecastStatus") },512)
+    source(680)
+    719
+}
+test "moon wraps once a synodic month" {
+    assert moon(phase(947182440.0)) == "New moon"
+    assert moon(phase(947182440.0+1275721.44)) == "Full moon"
+}

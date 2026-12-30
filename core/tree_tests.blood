@@ -1,0 +1,82 @@
+namespace love
+
+priv fn mirror(move notice: Notice<i64>) -> Vec<Write<i64>> {
+    let target = "screen.${notice.path}"
+    [Write.set(target, notice.value)]
+}
+
+priv fn revision(move notice: Notice<i64>) -> Vec<Write<i64>> {
+    let target = "screen.${notice.path}"
+    [Write.set(target, notice.value + 1)]
+}
+
+priv fn triple(move values: Vec<Option<i64>>) -> i64 {
+    if values[0] is .Some(n) { n * 3 } else { 0 }
+}
+
+test "a tree observes future nested values and the root itself exactly once" {
+    let xo = Graph.new<i64>()
+    xo.bind("view", mirror)
+    let link = xo.watch_tree("cart", "view")?
+    xo.submit(move [
+        Write.set("cart", 4), Write.set("cart.line.qty", 2),
+        Write.set("carton.qty", 9), Write.event("cart.alert", 7)
+    ])?
+    assert xo.drain(4)? == 2
+    assert xo.peek("screen.cart") is .Some(4)
+    assert xo.peek("screen.cart.line.qty") is .Some(2)
+    assert xo.peek("screen.carton.qty") is .None
+    assert xo.peek("screen.cart.alert") is .None
+    xo.put("cart.line.qty", 2)?
+    assert xo.drain(4)? == 1
+    xo.bind("view", revision)
+    xo.put("cart.line.qty", 3)?
+    assert xo.drain(4)? == 2
+    assert xo.peek("screen.cart.line.qty") is .Some(4)
+    xo.cancel(link)
+    xo.cancel(link)
+    xo.put("cart.line.qty", 5)?
+    assert xo.drain(4)? == 1
+    assert xo.peek("screen.cart.line.qty") is .Some(4)
+}
+
+test "existing formulas are baselined and future formulas become live until cancellation" {
+    let xo = Graph.new<i64>()
+    xo.derive("shop.price", ["base"], triple)?
+    xo.derive("shopper.hidden", ["base"], triple)?
+    xo.bind("view", mirror)
+    let link = xo.watch_tree("shop", "view")?
+    assert xo.peek("shop.price") is .Some(0)
+    assert xo.peek("shopper.hidden") is .None
+    assert xo.pending() == 0
+    xo.put("base", 2)?
+    assert xo.drain(8)? == 2
+    assert xo.peek("screen.shop.price") is .Some(6)
+    xo.derive("shop.receipt.total", ["shop.price"], triple)?
+    assert xo.drain(8)? == 1
+    assert xo.peek("screen.shop.receipt.total") is .Some(18)
+    xo.cancel(link)
+    let before = xo.computations()
+    xo.put("base", 4)?
+    assert xo.drain(8)? == 1
+    assert xo.computations() == before
+    assert xo.read("shop.receipt.total") is .Some(36)
+}
+
+test "hidden tree and hidden receiver leave no inherited links in inspection" {
+    let xo = Graph.new<i64>()
+    xo.bind("sink", mirror)
+    let _ = xo.watch_tree("לקוח", "sink")?
+    xo.put("לקוח.מחיר", 23)?
+    assert xo.drain(4)? == 2
+    assert xo.peek("screen.לקוח.מחיר") is .Some(23)
+    for node in xo.inspect({ path => path != "לקוח" }) {
+        assert node.watches.is_empty()
+    }
+    for node in xo.inspect({ path => path != "sink" }) {
+        assert node.watches.is_empty()
+    }
+    for node in xo.inspect({ _ => true }) {
+        if node.path == "לקוח.מחיר" { assert node.watches == ["sink"] }
+    }
+}
