@@ -16,7 +16,7 @@ static NSSegmentedControl *grouping,*tabs;
 static NSMutableSet *expanded,*collapsed;
 static NSArray<Process *> *rows;
 static NSString *sortKey=@"CPU",*chosen,*probeResult,*localResult;
-static BOOL asc,paused,finished,rebuilding,immediate,showCore;
+static BOOL initialSelection,asc,paused,finished,rebuilding,immediate,showCore;
 static int page,step,toolGeneration;
 static double next,rate=2;
 static Process *selection;
@@ -61,7 +61,7 @@ static void inspect(void){
  tools.enabled=one;local.enabled=one;sendButton.enabled=one&&!LMBusy(p);stop.enabled=p&&LMBusy(p);
  if(!p){setText(@"Select a row to see its history, parent process and available actions.");return;}
  if(tab==0)setText(showCore?LMCoreReport():LMInfo(p,0));
- else if(tab==1){if(!probeResult)probeResult=LMOrigin(p);setText(probeResult);}
+ else if(tab==1){if(!p->active&&!p->group){setText(@"This process exited. Last observations are available in Vitals.");return;}if(!probeResult)probeResult=LMOrigin(p);setText(probeResult);}
  else if(tab==2)setText(probeResult?:(p->group?@"Expand the group and select an instance.":@"Choose a local diagnostic above. Results stay on this Mac."));
  else {
   NSString *answer=LMResponse(p);
@@ -88,7 +88,7 @@ static void layout(void){
  dashboard.needsDisplay=YES;graphs.needsDisplay=YES;
 }
 static void changeSelection(Process *p){
- if(![chosen isEqual:p?p->identity:@""]){toolGeneration++;probeResult=nil;localResult=nil;showCore=NO;[details.contentView scrollToPoint:NSZeroPoint];}
+ if(![chosen isEqual:p?p->identity:@""]){ask.stringValue=@"";toolGeneration++;probeResult=nil;localResult=nil;showCore=NO;[details.contentView scrollToPoint:NSZeroPoint];}
  selection=p;chosen=p?p->identity:nil;
  inspect();
 }
@@ -113,7 +113,7 @@ static void rebuild(void){
  for(Process *p in live)total+=p->threads;
  if(old)for(NSUInteger i=0;i<rows.count;i++)if([rows[i]->identity isEqual:old]){idx=i;break;}
  if(idx<0&&!old&&rows.count)idx=0;
- if(step==2&&requested.intValue==0&&rows.count&&!win.keyWindow)idx=0;
+ if(step==2&&initialSelection&&rows.count)idx=0;
  if(idx<0&&selection&&selection->active&&!selection->group&&[selection->identity isEqual:old]){
   for(NSUInteger i=0;i<rows.count;i++)if(rows[i]->group&&[rows[i]->key isEqual:selection->key]){idx=i;break;}
  }
@@ -173,8 +173,8 @@ static void confirmSignal(int sig){
 }
 
 @implementation LMController
--(void)controlTextDidChange:(NSNotification *)note{if(note.object==search)rebuild();}
--(void)filter:(id)o{rebuild();}
+-(void)controlTextDidChange:(NSNotification *)note{if(note.object==search){dy=0;chosen=nil;selection=nil;initialSelection=NO;rebuild();}}
+-(void)filter:(id)o{dy=0;initialSelection=NO;rebuild();}
 -(void)tab:(id)o{tabChange();}
 -(void)speed:(id)o{rate=(double[]){1,2,5,10}[speed.indexOfSelectedItem];immediate=YES;}
 -(void)pause:(id)o{paused=!paused;pauseButton.title=paused?@"Resume":@"Pause";immediate=YES;rebuild();}
@@ -252,8 +252,22 @@ static void initMenus(void){
 }
 static id child(NSView *v){[win.contentView addSubview:v];return v;}
 static NSButton *button(NSString *s,SEL a){return child([NSButton buttonWithTitle:s target:ctl action:a]);}
+@interface LMLabel:NSTextField @end
+@implementation LMLabel
+-(BOOL)wantsUpdateLayer{return YES;}
+-(void)updateLayer{
+ NSSize z=self.bounds.size;CGFloat scale=self.window.backingScaleFactor?:2;
+ if(z.width<=0||z.height<=0)return;
+ id image=LMDisplay(z,scale,^{
+  NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];style.lineBreakMode=NSLineBreakByTruncatingMiddle;style.alignment=self.alignment;
+  [self.stringValue drawInRect:self.bounds withAttributes:@{NSFontAttributeName:self.font,NSForegroundColorAttributeName:self.textColor?:NSColor.labelColor,NSParagraphStyleAttributeName:style}];
+ });
+ [CATransaction begin];[CATransaction setDisableActions:YES];self.layer.contentsScale=scale;self.layer.contents=image;[CATransaction commit];
+}
+@end
+
 static NSTextField *lab(int size,BOOL bold){
- NSTextField *l=child([NSTextField labelWithString:@""]);l.font=[NSFont systemFontOfSize:size weight:bold?NSFontWeightSemibold:NSFontWeightRegular];
+ NSTextField *l=child([LMLabel labelWithString:@""]);l.wantsLayer=YES;l.font=[NSFont systemFontOfSize:size weight:bold?NSFontWeightSemibold:NSFontWeightRegular];
  l.lineBreakMode=NSLineBreakByTruncatingMiddle;if(!bold)l.textColor=NSColor.secondaryLabelColor;return l;
 }
 static NSPopUpButton *popup(NSArray *strings,SEL sel){
@@ -292,13 +306,15 @@ void LMStartView(void){
  vertical=[[NSScroller alloc] initWithFrame:NSMakeRect(0,0,13,300)];
  horizontal=[[NSScroller alloc] initWithFrame:NSMakeRect(0,0,300,13)];
  for(NSScroller *bar in @[vertical,horizontal]){bar.target=table;bar.action=@selector(scrollBar:);[table addSubview:bar];}
+ search.focusRingType=NSFocusRingTypeNone;ask.focusRingType=NSFocusRingTypeNone;
+ win.initialFirstResponder=table;[win makeFirstResponder:table];
  configure();layout();inspect();
  if(monitorMode==1){
   [win setFrameAutosaveName:@"Monitor12"];[NSApp activateIgnoringOtherApps:YES];[win makeKeyAndOrderFront:nil];
  }else{win.ignoresMouseEvents=YES;win.level=kCGDesktopWindowLevel-1;[win orderBack:nil];}
 }
 void LMRender(const double *v,const double *cores,size_t n){
- step++;LMFeed(v,cores,(int)n);
+ step++;if(step==1)initialSelection=monitorMode!=1||!requested.intValue;LMFeed(v,cores,(int)n);
  if(page==4)LMNetwork();
  rebuild();dashboard.needsDisplay=YES;
  next=uptime()+(monitorMode==3?.18:rate);
@@ -317,7 +333,7 @@ void LMTestView(void){
  if(step==14){tabs.selectedSegment=2;tabChange();}
  if(step==15){LMOpenSpark();}
  if(step==16){tabs.selectedSegment=0;tabChange();LMSelectPage(0);}
- if(!live.count||(!rows.count&&step!=3))failures++;
+ if(!live.count||(!rows.count&&step!=4))failures++;
 }
 int LMPoll(void){
  if(monitorMode==3&&step>=20)return 0;

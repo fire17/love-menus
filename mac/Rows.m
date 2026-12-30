@@ -1,6 +1,7 @@
 #import "Explorer.h"
 NSString *LMTitle(Process *p){
- return p->job.length?F(@"%@ · %@",p->name,p->job.lastPathComponent):p->name;
+ NSString *label=p->job.length?F(@"%@ · %@",p->name,p->job.lastPathComponent):p->name;
+ return p->badge.length?F(@"%@  /  %@",label,p->badge):label;
 }
 double LMMetric(Process *p,NSString *col){
  if([col isEqual:@"CPU"])return p->cpu;
@@ -50,7 +51,7 @@ NSString *LMCell(Process *p,NSString *col){
 }
 static Process *groupOf(NSArray<Process *> *rows){
  Process *g=[Process new],*p=rows[0];
- g->name=p->name;g->path=p->path;g->job=p->job;g->cwd=p->cwd;g->key=p->key;
+ g->badge=p->badge;g->name=p->name;g->path=p->path;g->job=p->job;g->cwd=p->cwd;g->key=p->key;
  g->identity=[@"group:" stringByAppendingString:p->key];g->group=YES;g->members=rows;
  g->born=p->born;g->uid=p->uid;g->user=p->user;g->status=@"Group";g->active=YES;g->canGroup=YES;
  for(Process *q in rows){

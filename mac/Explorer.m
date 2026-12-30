@@ -24,6 +24,7 @@ static BOOL accessRow(Process *p,int pid,double stamp){
  NSString *path=LMPath(pid),*job=LMJob(pid,path);
  double start=b.pbi_start_tvsec+1e-6*b.pbi_start_tvusec;
  BOOL reuse=p->pid==pid&&p->birth==r.ri_proc_start_abstime&&p->born==start&&[p->path isEqual:path]&&[p->job isEqual:job]&&has;
+ if(p->pid&&!reuse)return NO; // Never repurpose an object held by the inspector or Spark.
  p->interval=reuse?stamp-p->stamp:0;
  p->stamp=stamp;
  p->previous[0]=p->cpuSeconds;p->previous[1]=p->readTotal;p->previous[2]=p->writeTotal;p->previous[3]=p->wakeTotal;
@@ -43,7 +44,7 @@ static BOOL accessRow(Process *p,int pid,double stamp){
   p->streak=0;p->samples=p->points=0;p->high=p->avg=p->baseMem=0;p->first=time(NULL);
   memset(p->trail,0,sizeof p->trail);
  }
- if(!reuse||p->samples==0||!p->known){
+ if(!reuse||p->samples==0||!p->known||history.count==0){
   NSArray *base=LMBaseline(p);
   p->known=base!=nil;
   if(base)p->first=[base[0] doubleValue];
@@ -73,7 +74,21 @@ uint64_t explorer_collect(void){
   int pid=ids[i];if(pid<1||(monitorMode==2&&pid!=requested.intValue))continue;
   NSNumber *k=@(pid);
   Process *p=byID[k]?:[Process new];
-  if(accessRow(p,pid,stamp)){[all addObject:p];index[k]=p;}
+  if(!accessRow(p,pid,stamp)){if(!p->pid)continue;p=[Process new];if(!accessRow(p,pid,stamp))continue;}
+  [all addObject:p];index[k]=p;
+ }
+ NSMutableDictionary *first=[NSMutableDictionary new];NSMutableSet *duplicates=[NSMutableSet new];
+ for(Process *p in all){
+  NSString *title=p->job.length?p->job.lastPathComponent:p->name;
+  if(!first[title])first[title]=p->key;else if(![first[title] isEqual:p->key])[duplicates addObject:title];
+ }
+ for(Process *p in all){
+  NSString *title=p->job.length?p->job.lastPathComponent:p->name;
+  p->badge=@"";
+  if([duplicates containsObject:title]){
+   NSString *dir=p->cwd.length?p->cwd:p->path.stringByDeletingLastPathComponent;
+   p->badge=dir.length?dir.lastPathComponent:@"?";
+  }
  }
  live=all;byID=index;return live.count;
 }

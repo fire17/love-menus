@@ -123,7 +123,7 @@ static void gridText(NSString *s,NSRect r,BOOL right,NSFont *f,NSColor *c){
   return;
  }
  NSInteger i=[self at:pt];if(i<0||i>=(NSInteger)rows.count)return;
- Process *p=rows[i];changeSelection(p);self.needsDisplay=YES;
+ Process *p=rows[i];initialSelection=NO;changeSelection(p);self.needsDisplay=YES;
  if([key isEqual:@"Spark"]&&!p->group)LMOpenSpark();
  else if([key isEqual:@"Process"]&&p->members.count&&e.clickCount==1)toggle(p);
  else if(e.clickCount==2){tabs.selectedSegment=1;tabChange();}

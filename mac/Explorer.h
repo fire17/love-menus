@@ -15,7 +15,7 @@ enum { HISTORY=120 };
  double born,stamp,cpuSeconds,userSeconds,mem,cpu,rd,wr,wake,rx,tx,interval,previous[4],first,avg,baseMem,high;
  int samples,points;
  BOOL known,readable,hasNet,group,canGroup,active;
- NSString *name,*path,*job,*cwd,*user,*key,*identity,*status;
+ NSString *badge,*name,*path,*job,*cwd,*user,*key,*identity,*status;
  NSArray<Process*> *members;
  LMPoint trail[HISTORY];
 }
