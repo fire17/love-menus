@@ -1,4 +1,4 @@
-#import "Host.h"
+#import "Explorer.h"
 #import <mach/mach.h>
 #import <mach/mach_time.h>
 #import <sys/mount.h>
@@ -240,6 +240,7 @@ static void traffic(void){
   task(@"/usr/bin/nettop",@[@"-P",@"-L",@"1",@"-n",@"-x",@"-J",@"bytes_in,bytes_out"],^(NSData *data){
     busy=NO;
     NSString *output=data?[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]:nil;
+    NSMutableDictionary *net=[NSMutableDictionary new];
     NSMutableArray *rows=[NSMutableArray new];NSMutableDictionary *next=[NSMutableDictionary new];
     for(NSString *line in [output componentsSeparatedByString:@"\n"]){
       NSArray *p=[line componentsSeparatedByString:@","];
@@ -250,9 +251,11 @@ static void traffic(void){
       NSArray *old=prev[app];if(!old || t-last>20)continue;
       double a=fmax(0,[p[1] doubleValue]-[old[1] doubleValue])/(t-last);
       double b=fmax(0,[p[2] doubleValue]-[old[2] doubleValue])/(t-last);
+      int npid=[app substringFromIndex:dot.location+1].intValue;
+      if(npid>0)net[@(npid)]=@[@(a),@(b),p[1],p[2]];
       if(a+b>0)[rows addObject:@[[app substringToIndex:dot.location],@([[app substringFromIndex:dot.location+1] intValue]),@0,@0,@(a),@(b),@(a+b)]];
     }
-    ranking(rows,@"net",6);prev=next;last=t;
+    LMNetworkCounters(net);ranking(rows,@"net",6);prev=next;last=t;
   });
 }
 // Keep counters in one packed buffer. Only the highest-ranked entries
@@ -277,9 +280,9 @@ static void publish(Ranked list[TOP],NSString *group){
   int count=0;
   while(count<TOP && list[count].key>0){
     Ranked item=list[count];
-    char name[256]={};proc_name(item.pid,name,sizeof(name));
+
     NSString *key=F(@"%@%d",group,count++);
-    D[[key stringByAppendingString:@"name"]]=*name?S(name):F(@"PID %d",item.pid);
+    D[[key stringByAppendingString:@"name"]]=LMName(item.pid);
     D[[key stringByAppendingString:@"pid"]]=@(item.pid);
     D[[key stringByAppendingString:@"x"]]=@(item.x);
     D[[key stringByAppendingString:@"y"]]=@(item.y);
@@ -310,23 +313,26 @@ static void processes(long detail) {
   mach_timebase_info_data_t base;mach_timebase_info(&base);
   const double scale=1e-7*base.numer/base.denom;
   Ranked cpu[TOP]={},mem[TOP]={},io[TOP]={};
-  int written=0;
+  int written=0;BOOL record=n&&dt<30&&LMRecording(t);
   for(int i=0;i<count;i++){
     int pid=pids[i];if(pid<=0)continue;
     struct rusage_info_v2 r;
     if(proc_pid_rusage(pid,RUSAGE_INFO_V2,(rusage_info_t *)&r))continue;
     Counters now={pid,r.ri_proc_start_abstime,r.ri_user_time+r.ri_system_time,r.ri_diskio_bytesread,r.ri_diskio_byteswritten};
     next[written++]=now;
-    if(detail<0)continue;
+    if(detail<0&&!record)continue;
     offer(mem,pid,r.ri_phys_footprint,r.ri_phys_footprint,0);
     if(!n||dt>=30)continue;
     const Counters *p=bsearch(&now,old,n,sizeof(Counters),byPid);
     if(!p||p->start!=now.start)continue;
     double load=(now.clock>=p->clock?now.clock-p->clock:0)*scale/dt;
+    if(record)LMRecord(pid,load,r.ri_phys_footprint,YES);
+    if(detail<0)continue;
     double rd=(now.read>=p->read?now.read-p->read:0)/dt;
     double wr=(now.write>=p->write?now.write-p->write:0)/dt;
     offer(cpu,pid,load,load,0);offer(io,pid,rd+wr,rd,wr);
   }
+  if(record)LMCommit();
   qsort(next,written,sizeof(Counters),byPid);
   NSMutableData *temp=previous;previous=spare;spare=temp;n=written;
   D[@"pids"]=@(n);
@@ -352,8 +358,10 @@ void sampleSystem(long detail){
   // Cache a baseline for the first process ranking, without polling all
   // processes at the meter frequency while menus are closed.
   static double baseline;
-  if(detail<0 && NSProcessInfo.processInfo.systemUptime-baseline>18){
+  if(detail==-1 && NSProcessInfo.processInfo.systemUptime-baseline>18){
     processes(-1);baseline=NSProcessInfo.processInfo.systemUptime;
   }
   if(detail==4)traffic();
 }
+
+void LMNetwork(void){traffic();}

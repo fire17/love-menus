@@ -86,6 +86,7 @@ fn appList(y: u64, key: str, suffix: str, count: u64) -> u64 needs { Mac } {
     if amount == 0 { txt(20, y + 27, 315, 23, 12, 0, 1, "Waiting for activity…") }
     for i in 0..amount {
         let row = y + 27 + i * 20
+        hit(14,row,326,20,10000+u("${key}${i}pid"))
         let k = "$key$i"
         let a = n("${k}x")
         let b = n("${k}y")

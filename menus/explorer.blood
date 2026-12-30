@@ -1,0 +1,82 @@
+namespace menus
+
+// The OS adapter only supplies measurements. These thresholds refer to one
+// logical CPU, not a percentage of the whole machine. "New" means observed.
+fn pressure_signal(cpu: f64, baseline: f64, mb: f64, previous: f64, streak: u64, samples: u64, age: f64) -> u64 {
+    if streak >= 3 && cpu >= 80.0 { 5 }
+    else if samples >= 8 && cpu >= 25.0 && cpu > baseline * 3.0 + 10.0 { 4 }
+    else if samples >= 8 && previous > 0.0 && mb > previous * 1.5 && mb > previous + 128.0 { 3 }
+    else if cpu >= 80.0 { 2 }
+    else if age >= 0.0 && age < 900.0 { 1 }
+    else { 0 }
+}
+fn measured_delta(value: f64, last: f64, seconds: f64) -> f64 {
+    if seconds <= 0.0 || seconds > 60.0 || value < last { 0.0 }
+    else { (value-last)/seconds }
+}
+fn wants_more(allowed: bool, incomplete: bool, stage: u64, used: u64, limit: u64) -> bool {
+    allowed && incomplete && stage == 1 && used > 0 && used < limit
+}
+extern service Explorer {
+    fn boot(mode: u64, pick: [u8]) -> u64 = "explorer_boot"
+    fn collect() -> u64 = "explorer_collect"
+    fn field(i: u64, k: u64) -> f64 = "explorer_field"
+    fn update(i: u64, cpu: f64, rd: f64, wr: f64, wake: f64, state: u64) = "explorer_update"
+    fn draw(values: [f64], cores: [f64]) = "explorer_draw"
+    fn poll() -> u64 = "explorer_poll"
+    fn expand(ok: bool) = "explorer_expand"
+    fn end() -> u64 = "explorer_end"
+}
+fn inspect_processes(mode: u64, pick: str) -> u8 needs { Explorer, Mac } {
+    let meter = Meter {}
+    let start = Explorer.boot(mode,pick)
+    if start != 0 { return if start == 1 { 0 } else { 2 } }
+    let event: u64 = 1
+    while event != 0 {
+        let token = Mac.pool()
+        if event == 1 {
+            meter.sample(-2)
+            let count = Explorer.collect()
+            for i in 0..count {
+                let dt = Explorer.field(i,0)
+                let cpu = measured_delta(Explorer.field(i,1),Explorer.field(i,2),dt)*100.0
+                let rd = measured_delta(Explorer.field(i,3),Explorer.field(i,4),dt)
+                let wr = measured_delta(Explorer.field(i,5),Explorer.field(i,6),dt)
+                let wake = measured_delta(Explorer.field(i,7),Explorer.field(i,8),dt)
+                let streak = Explorer.field(i,12).to_u64() + 1
+                let state = pressure_signal(cpu,Explorer.field(i,9),Explorer.field(i,10),Explorer.field(i,11),streak,Explorer.field(i,13).to_u64(),Explorer.field(i,14))
+                Explorer.update(i,cpu,rd,wr,wake,state)
+            }
+            Explorer.draw(meter.v,meter.core)
+        } else if event == 2 {
+            Explorer.expand(wants_more(n("allowMore")>0.0,n("uncertain")>0.0,u("pass"),u("spent"),u("budget")))
+        }
+        Mac.pop(token)
+        event = Explorer.poll()
+    }
+    if Explorer.end()==0 { 0 } else { 5 }
+}
+test "an isolated spike is not sustained pressure" {
+    assert pressure_signal(96.0,0.0,20.0,0.0,1,0,300.0)==2
+    assert pressure_signal(96.0,0.0,20.0,0.0,3,0,300.0)==5
+    assert pressure_signal(38.0,2.1,20.0,30.0,1,10,10000.0)==4
+}
+test "memory growth needs a measured baseline" {
+    assert pressure_signal(1.0,1.0,700.0,250.0,0,10,2000.0)==3
+    assert pressure_signal(1.0,1.0,700.0,0.0,0,10,2000.0)==0
+    assert pressure_signal(1.0,1.0,700.0,0.0,0,1,2.0)==1
+}
+test "one more pass needs permission, evidence and budget" {
+    assert wants_more(true,true,1,300,800)
+    assert !wants_more(false,true,1,300,800)
+    assert !wants_more(true,true,2,300,800)
+    assert !wants_more(true,true,1,900,800)
+    assert !wants_more(true,true,1,0,800)
+    assert !wants_more(true,false,1,400,800)
+}
+test "per process counters cannot cross missing samples" {
+    assert measured_delta(20.0,10.0,2.0)==5.0
+    assert measured_delta(20.0,10.0,0.0)==0.0
+    assert measured_delta(20.0,10.0,71.0)==0.0
+    assert measured_delta(10.0,20.0,1.0)==0.0
+}

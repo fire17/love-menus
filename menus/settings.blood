@@ -43,7 +43,7 @@ fn settings() -> u64 needs { Mac } {
     panel(0,69)
     icon(18,10,43,47,30,2,"waveform.path.ecg.rectangle.fill",0)
     txt(68,10,220,25,17,3,0,"Love Menus")
-    txt(68,33,249,22,12,0,1,"1.1   ·   ${s("model")}   ·   Made in Love")
+    txt(68,33,249,22,12,0,1,"1.2   ·   ${s("model")}   ·   Made in Love")
     panel(77, 353)
     head(83,"MENU BAR","Style      Order       Show")
     for j in 0..10 {
@@ -79,7 +79,7 @@ fn settings() -> u64 needs { Mac } {
     link(815,"Notification rules","",110)
     link(844,"Weather location",s("city"),510)
     link(873,"Login items","System Settings",520)
-    link(902,"Activity Monitor","",206)
+    link(902,"System Monitor","",206)
     link(931,"Quit Love Menus","⌘Q",202)
     969
 }

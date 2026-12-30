@@ -1,4 +1,4 @@
-#import "Host.h"
+#import "Explorer.h"
 #import <QuartzCore/QuartzCore.h>
 #import <IOSurface/IOSurface.h>
 #import <sys/file.h>
@@ -282,7 +282,7 @@ static Mark *hit(NSArray *g,NSPoint p){
   if(m->tag>=360 && m->tag<370)return @"Change style";
   if(m->tag>=380 && m->tag<399)return @"Move item";
   if(m->tag>=700 && m->tag<750)return @"Edit or remove clock";
-  return @{@200:@"Pause or resume sampling",@201:@"Keep menu open",@206:@"Open Activity Monitor",@333:@"Show or hide core percentages",@334:@"Show or hide GPU history",@335:@"Show or hide thermal sensors",@337:@"Next six hours",@534:@"Add world clock",@532:@"Today"}[@(m->tag)];
+  return @{@200:@"Pause or resume sampling",@201:@"Keep menu open",@206:@"Open System Monitor",@333:@"Show or hide core percentages",@334:@"Show or hide GPU history",@335:@"Show or hide thermal sensors",@337:@"Next six hours",@534:@"Add world clock",@532:@"Today"}[@(m->tag)];
 }
 -(NSInteger)plotColumn:(NSPoint)p{
   p.y+=self.offset-39;
@@ -447,6 +447,9 @@ static Agent *agent;
   if(e.type==NSEventTypeRightMouseUp || (e.modifierFlags&NSEventModifierFlagControl)){
     selected=idx;
     NSMenu *menu=[NSMenu new];
+    NSMenuItem *openMonitor=[menu addItemWithTitle:@"System Monitor…" action:@selector(menuPressed:) keyEquivalent:@""];openMonitor.tag=206;openMonitor.target=self;
+    openMonitor.image=[NSImage imageWithSystemSymbolName:@"waveform.path.ecg.rectangle" accessibilityDescription:nil];
+    [menu addItem:NSMenuItem.separatorItem];
     NSArray *titles=@[@"Overview",@"CPU & GPU",@"Memory",@"Disks",@"Network",@"Sensors",@"Battery & Power",@"Date & Time",@"Weather",@"Astronomy",@"Rules",@"Settings…",@"Pause / Resume",@"Quit Love Menus"];
     for(NSUInteger i=0;i<titles.count;i++){
       if(i==10||i==13)[menu addItem:NSMenuItem.separatorItem];
@@ -455,6 +458,7 @@ static Agent *agent;
     }
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,button.bounds.size.height+3) inView:button];return;
   }
+  if(e.modifierFlags&NSEventModifierFlagShift){postAction(206);return;}
   double x=[button convertPoint:e.locationInWindow fromView:nil].x;
   if(button.image)x-=MAX(0,(button.bounds.size.width-button.image.size.width)/2);
   NSInteger page=0;
@@ -673,7 +677,7 @@ void lm_action(uint64_t idn){
   if(idn==203){hide();return;}
   if(testMode)return;
   modal=YES;
-  if(idn==206)[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/System/Applications/Utilities/Activity Monitor.app"]];
+  if(idn==206||idn>=10000){hide();LMShowMonitor(idn==206?0:(int)(idn-10000));}
   else if(idn==207)[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/System/Applications/Utilities/Disk Utility.app"]];
   else if(idn==208)[NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:@"/"]];
   else if(idn==209)[NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.network"]];
@@ -717,4 +721,9 @@ void lm_test_frame(uint64_t page,uint64_t tick){
   if(tick==3)canvas.offset=MAX(0,canvas.height+73-canvas.bounds.size.height);
   [canvas displayIfNeeded];
   [CATransaction flush];
+}
+id LMDisplay(NSSize size,CGFloat scale,void (^paint)(void)){
+ id image=panelSurface(size,scale,paint);
+ if(!image)image=CFBridgingRelease(raster(size,scale,paint));
+ return image;
 }
