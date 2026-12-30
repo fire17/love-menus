@@ -32,7 +32,7 @@ NSString *LMJob(int pid,NSString *exe){
  p+=strnlen(p,end-p);while(p<end&&!*p)p++;
  BOOL module=NO;
  for(int i=0;i<MIN(argc,18)&&p<end;i++){
-  size_t n=strnlen(p,end-p);if(n>=end-p)break;
+  size_t n=strnlen(p,end-p);if(n>=(size_t)(end-p))break;
   char *arg=p;p+=n+1;if(!i||!n)continue;
   if(!strcmp(arg,"-c")||!strcmp(arg,"-e")||!strcmp(arg,"--eval"))return @"";
   if(!strcmp(arg,"-m")){module=YES;continue;}

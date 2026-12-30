@@ -3,8 +3,9 @@
 #import <signal.h>
 #import <sys/resource.h>
 static NSWindow *win;
-static NSTableView *table;
-static NSScrollView *scroll,*details;
+@class LMTable;
+static LMTable *table;
+static NSScrollView *details;
 static NSTextView *text;
 static NSSearchField *search;
 static NSTextField *title,*subtitle,*summary,*counter,*ask;
@@ -37,22 +38,9 @@ static void rebuild(void),inspect(void),changeSelection(Process *p),configure(vo
  if(self==dashboard)LMSelectPage(MIN(5,MAX(0,(int)(6*[self convertPoint:e.locationInWindow fromView:nil].x/self.bounds.size.width))));
 }
 @end
-@interface LMTable:NSTableView @end
-@implementation LMTable
--(void)keyDown:(NSEvent *)e{
- if(selection&&selection->members.count&&(e.keyCode==123||e.keyCode==124)){
-  BOOL opened=selection->group?[expanded containsObject:selection->identity]:![collapsed containsObject:selection->identity];
-  if(opened==(e.keyCode==123))toggle(selection);return;
- }
- if(e.keyCode==36){LMOpenSpark();return;}[super keyDown:e];
-}
--(NSMenu *)menuForEvent:(NSEvent*)e{
- NSInteger row=[self rowAtPoint:[self convertPoint:e.locationInWindow fromView:nil]];
- if(row>=0&&row<rows.count)[self selectRowIndexes:[NSIndexSet indexSetWithIndex:row] byExtendingSelection:NO];
- return actions;
-}
-@end
-@interface LMController:NSObject<NSTableViewDelegate,NSTableViewDataSource,NSWindowDelegate,NSSearchFieldDelegate,NSApplicationDelegate>
+static void tabChange(void);
+#import "Viewport.inc"
+@interface LMController:NSObject<NSWindowDelegate,NSSearchFieldDelegate,NSApplicationDelegate>
 @end
 static LMController *ctl;
 static void setText(NSString *value){
@@ -69,7 +57,7 @@ static void inspect(void){
  graphs.hidden=tab!=0||!p;graphs.needsDisplay=YES;
  tools.hidden=tab!=2;ask.hidden=local.hidden=sendButton.hidden=stop.hidden=tab!=3;
  BOOL one=p&&p->active&&!p->group;
- reveal.enabled=p&&p->path.length;quit.enabled=one&&p->uid==getuid()&&p->pid!=getpid()&&p->pid>1&&p->readable;
+ reveal.enabled=p&&p->path.length;quit.enabled=one&&p->uid==(int)getuid()&&p->pid!=getpid()&&p->pid>1&&p->readable;
  tools.enabled=one;local.enabled=one;sendButton.enabled=one&&!LMBusy(p);stop.enabled=p&&LMBusy(p);
  if(!p){setText(@"Select a row to see its history, parent process and available actions.");return;}
  if(tab==0)setText(showCore?LMCoreReport():LMInfo(p,0));
@@ -86,7 +74,7 @@ static void layout(void){
  grouping.frame=NSMakeRect(13,96,220,27);scope.frame=NSMakeRect(242,96,139,27);
  search.frame=NSMakeRect(392,95,w-392-333,27);speed.frame=NSMakeRect(w-321,96,87,27);
  pauseButton.frame=NSMakeRect(w-231,95,81,28);menuButton.frame=NSMakeRect(w-148,95,136,28);
- scroll.frame=NSMakeRect(0,133,x,h-167);divider.frame=NSMakeRect(x,133,1,h-167);
+ table.frame=NSMakeRect(0,133,x,h-167);[table fit];divider.frame=NSMakeRect(x,133,1,h-167);
  title.frame=NSMakeRect(x+15,146,side-30,24);subtitle.frame=NSMakeRect(x+15,173,side-30,19);
  tabs.frame=NSMakeRect(x+10,203,side-20,28);
  graphs.frame=NSMakeRect(x+16,243,side-32,129);
@@ -110,21 +98,7 @@ static void configure(void){
  [cols addObjectsFromArray:dynamic[page]];
  for(NSString *c in extras)if(![cols containsObject:c])[cols addObject:c];
  [cols addObject:@"Path"];columns=cols;
- for(NSTableColumn *c in table.tableColumns.copy)[table removeTableColumn:c];
- for(NSString *key in cols){
-  NSTableColumn *c=[[NSTableColumn alloc] initWithIdentifier:key];
-  c.title=[key isEqual:@"Spark"]?@"✦":[key isEqual:@"CPU"]?@"% CPU":key;
-  c.width=[key isEqual:@"Process"]?230:[key isEqual:@"Spark"]?33:[key isEqual:@"PID"]?58:[key isEqual:@"Path"]||[key isEqual:@"Directory"]?340:[key isEqual:@"Signal"]?96:80;
-  c.minWidth=MIN(c.width,50);
-  NSTextFieldCell *cell=[NSTextFieldCell new];cell.editable=NO;cell.lineBreakMode=NSLineBreakByTruncatingMiddle;
-  cell.font=[NSFont monospacedDigitSystemFontOfSize:12 weight:NSFontWeightRegular];
-  if(![@[@"Process",@"Path",@"Directory",@"User",@"Signal",@"Status"] containsObject:key])cell.alignment=NSTextAlignmentRight;
-  if([key isEqual:@"Spark"]){cell.alignment=NSTextAlignmentCenter;cell.textColor=NSColor.systemPurpleColor;cell.font=[NSFont systemFontOfSize:17];}
-  c.dataCell=cell;
-  if(![key isEqual:@"Spark"])c.sortDescriptorPrototype=[NSSortDescriptor sortDescriptorWithKey:key ascending:[key isEqual:@"Process"]];
-  [table addTableColumn:c];
- }
- rebuilding=YES;table.sortDescriptors=@[[NSSortDescriptor sortDescriptorWithKey:sortKey ascending:asc]];rebuilding=NO;
+ dx=0;[table fit];
 }
 static void rebuild(void){
  if(rebuilding)return;
@@ -139,21 +113,21 @@ static void rebuild(void){
  for(Process *p in live)total+=p->threads;
  if(old)for(NSUInteger i=0;i<rows.count;i++)if([rows[i]->identity isEqual:old]){idx=i;break;}
  if(idx<0&&!old&&rows.count)idx=0;
+ if(step==2&&requested.intValue==0&&rows.count&&!win.keyWindow)idx=0;
  if(idx<0&&selection&&selection->active&&!selection->group&&[selection->identity isEqual:old]){
   for(NSUInteger i=0;i<rows.count;i++)if(rows[i]->group&&[rows[i]->key isEqual:selection->key]){idx=i;break;}
  }
- NSPoint offset=scroll.contentView.bounds.origin;
- [table reloadData];
+ [table fit];
  if(idx>=0){
-  [table selectRowIndexes:[NSIndexSet indexSetWithIndex:idx] byExtendingSelection:NO];
+
   changeSelection(rows[idx]);
  }else{
-  [table deselectAll:nil];
+
   if(selection&&![selection->identity isEqual:old])changeSelection(nil);
   else if(selection&&!selection->active){inspect();}
   else changeSelection(nil);
  }
- if(requested.intValue>0&&idx>=0)[table scrollRowToVisible:idx];else [scroll.contentView scrollToPoint:offset];
+ if(requested.intValue>0&&idx>=0)[table scrollRowToVisible:idx];
  if(monitorMode==1)requested=@"";
  counter.stringValue=F(@"%@%lu processes    ·    %ld threads",paused?@"Paused    ·    ":@"",live.count,total);
  summary.stringValue=LMSummary(page);
@@ -183,7 +157,7 @@ static void runProbe(void){
 }
 static void confirmSignal(int sig){
  Process *p=selection;
- if(!p||p->group||p->pid==getpid()||p->uid!=getuid()||p->pid<=1||!LMCurrent(p)){NSBeep();return;}
+ if(!p||p->group||p->pid==getpid()||p->uid!=(int)getuid()||p->pid<=1||!LMCurrent(p)){NSBeep();return;}
  NSString *token=p->identity;
  NSAlert *a=[NSAlert new];
  NSString *label=sig==SIGKILL?@"Force Quit":sig==SIGTERM?@"Quit":sig==SIGSTOP?@"Suspend":sig==SIGCONT?@"Resume":sig==SIGHUP?@"Hang Up":sig==SIGINT?@"Interrupt":@"Send Signal";
@@ -199,42 +173,6 @@ static void confirmSignal(int sig){
 }
 
 @implementation LMController
--(NSInteger)numberOfRowsInTableView:(NSTableView*)t{return rows.count;}
--(id)tableView:(NSTableView*)t objectValueForTableColumn:(NSTableColumn*)c row:(NSInteger)i{
- if(i<0||i>=rows.count)return @"";
- Process *p=rows[i];NSString *col=c.identifier;
- if([col isEqual:@"Process"]){
-  BOOL open=p->group?[expanded containsObject:p->identity]:![collapsed containsObject:p->identity];
-  NSString *pad=[@"" stringByPaddingToLength:MIN(22,2*p->depth) withString:@"  " startingAtIndex:0];
-  return F(@"%@%@%@",pad,p->members.count?(open?@"▾  ":@"▸  "):@"    ",LMTitle(p));
- }
- return LMCell(p,col);
-}
--(void)tableView:(NSTableView *)t willDisplayCell:(id)cell forTableColumn:(NSTableColumn *)c row:(NSInteger)i{
- if(i<0||i>=rows.count)return;
- Process *p=rows[i];
- if([c.identifier isEqual:@"Process"])[cell setFont:[NSFont systemFontOfSize:13 weight:p->group?NSFontWeightSemibold:NSFontWeightRegular]];
- if([c.identifier isEqual:@"Signal"])[cell setTextColor:p->state>=3?NSColor.systemOrangeColor:p->state==1?NSColor.systemBlueColor:NSColor.secondaryLabelColor];
-}
--(NSString*)tableView:(NSTableView*)t toolTipForCell:(NSCell*)cell rect:(NSRectPointer)rect tableColumn:(NSTableColumn*)c row:(NSInteger)i mouseLocation:(NSPoint)pt{
- if(i<0||i>=rows.count)return nil;
- Process *p=rows[i];return [c.identifier isEqual:@"Spark"]?@"Inspect locally or approve a Codex question":F(@"%@\n%@\n%@",p->path,p->job,p->cwd);
-}
--(void)tableView:(NSTableView*)t sortDescriptorsDidChange:(NSArray*)old{
- if(rebuilding||!t.sortDescriptors.count)return;
- sortKey=t.sortDescriptors.firstObject.key;asc=t.sortDescriptors.firstObject.ascending;rebuild();
-}
--(void)tableViewSelectionDidChange:(NSNotification*)n{
- if(rebuilding)return;
- NSInteger i=table.selectedRow;changeSelection(i>=0&&i<rows.count?rows[i]:nil);
-}
--(void)clicked:(id)sender{
- NSInteger i=table.clickedRow,c=table.clickedColumn;if(i<0||i>=rows.count||c<0)return;
- Process *p=rows[i];NSString *key=table.tableColumns[c].identifier;
- if([key isEqual:@"Spark"]&&!p->group){changeSelection(p);LMOpenSpark();}
- else if([key isEqual:@"Process"]&&p->members.count)toggle(p);
-}
--(void)doubleClick:(id)sender{if(selection&&!selection->group){tabs.selectedSegment=1;tabChange();}}
 -(void)controlTextDidChange:(NSNotification *)note{if(note.object==search)rebuild();}
 -(void)filter:(id)o{rebuild();}
 -(void)tab:(id)o{tabChange();}
@@ -349,11 +287,12 @@ void LMStartView(void){
  text=[[NSTextView alloc] initWithFrame:NSMakeRect(0,0,266,120)];text.editable=NO;text.selectable=YES;
  text.drawsBackground=NO;text.font=[NSFont systemFontOfSize:13];text.verticallyResizable=YES;text.autoresizingMask=NSViewWidthSizable;
  text.textContainer.widthTracksTextView=YES;details.documentView=text;
- scroll=child([NSScrollView new]);scroll.hasVerticalScroller=YES;scroll.hasHorizontalScroller=YES;scroll.autohidesScrollers=YES;
- table=[[LMTable alloc] initWithFrame:NSZeroRect];table.usesAlternatingRowBackgroundColors=YES;table.rowHeight=24;table.style=NSTableViewStylePlain;
- table.columnAutoresizingStyle=NSTableViewNoColumnAutoresizing;table.allowsColumnReordering=YES;table.allowsColumnResizing=YES;
- table.allowsMultipleSelection=NO;table.dataSource=ctl;table.delegate=ctl;table.target=ctl;table.action=@selector(clicked:);table.doubleAction=@selector(doubleClick:);
- configure();scroll.documentView=table;layout();inspect();
+ widths=[NSMutableDictionary new];dragColumn=-1;
+ table=child([LMTable new]);table.wantsLayer=YES;
+ vertical=[[NSScroller alloc] initWithFrame:NSMakeRect(0,0,13,300)];
+ horizontal=[[NSScroller alloc] initWithFrame:NSMakeRect(0,0,300,13)];
+ for(NSScroller *bar in @[vertical,horizontal]){bar.target=table;bar.action=@selector(scrollBar:);[table addSubview:bar];}
+ configure();layout();inspect();
  if(monitorMode==1){
   [win setFrameAutosaveName:@"Monitor12"];[NSApp activateIgnoringOtherApps:YES];[win makeKeyAndOrderFront:nil];
  }else{win.ignoresMouseEvents=YES;win.level=kCGDesktopWindowLevel-1;[win orderBack:nil];}

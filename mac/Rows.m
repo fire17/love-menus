@@ -85,8 +85,8 @@ NSArray *LMRows(NSArray<Process*> *pool,NSString *filter,int scope,int layout,NS
  };
  for(Process *p in pool){
   p->depth=0;p->members=nil;
-  if(scope==1&&p->uid!=getuid())continue;
-  if(scope==2&&p->uid==getuid())continue;
+  if(scope==1&&p->uid!=(int)getuid())continue;
+  if(scope==2&&p->uid==(int)getuid())continue;
   if(scope==3&&p->cpu<1&&p->rd+p->wr+p->tx+p->rx<1)continue;
   if(scope==4&&p->state<2)continue;
   if(scope==5&&p->state!=1)continue;
